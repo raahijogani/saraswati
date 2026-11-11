@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "saraswati",
+  "project_id": "8a2676c0-2c94-4806-96e4-bb73e60a29d6"
+}
