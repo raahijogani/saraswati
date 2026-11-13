@@ -1,6 +1,13 @@
 # Project Instructions for AI Agents
 
-This file provides instructions and context for AI coding agents working on this project.
+Follow [AGENTS.md](AGENTS.md) for the authoritative contributor instructions,
+including the **Autonomous development authority** policy. The coordinator owns
+worker dispatch, routine approvals, verification, Beads updates, and local
+commits/merges without asking for routine approval. Use AGY/Gemini implementation
+workers and reserve OpenAI usage for substantial planning/review/integration.
+This explicit authority overrides the conservative default below; public pushes,
+deployments, destructive data operations, credential changes, and new paid
+services still need explicit owner authorization.
 
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:1105d646 -->
 ## Beads Issue Tracker
@@ -70,7 +77,7 @@ _Add your build and test commands here_
 
 ## Architecture Overview
 
-_Add a brief overview of your project architecture_
+_Planned, not yet implemented — full details in [SPECS.md](SPECS.md)._ (Tauri/React frontend, Docker backend, per-user knowledge graph of concept nodes joined by typed directed edges, per-node learner model. Lesson-plan pipeline: pick the target node, expand backwards through prerequisite concepts until the user's existing knowledge is reached, then prune and merge the subgraph. AI tasks run as communicating subagents sharing learner and graph state.)
 
 ## Conventions & Patterns
 

@@ -39,9 +39,41 @@ not an application implementation.
   nodes may be substantial.
 - Give relevant application subagents access to uploaded documents and online
   search results.
+- Lesson-plan generation is iterative: work backwards from the user's target
+  concept (an explicit request or one extracted from uploaded documents), adding
+  prerequisite concepts until the subgraph reaches the edge of the user's
+  existing knowledge, then prune and merge the subgraph. See the plan generation
+  pipeline in SPECS.md.
 
 These subagent requirements describe the application's runtime AI architecture,
 not a requirement to delegate repository development work.
+
+## Autonomous development authority
+
+The project owner authorized the coordinator to own autonomous development,
+worker management, routine approvals, validation, and local integration. This
+explicit project policy overrides the conservative Git default below:
+
+- The coordinator may create worktrees, assign and review tasks, run checks,
+  update/close Beads, and make local development commits and merges without
+  asking for routine approval. Keep changes attributable to their task.
+- Use Antigravity (`agy`) with explicit Gemini models for implementation workers.
+  Reserve OpenAI-backed Codex/Pi usage for substantial planning, review, and
+  integration decisions; do not use it as a polling or implementation worker.
+- Initially run at most three implementation workers concurrently, each owning
+  a disjoint scope and a bounded task with a 15-minute execution limit. Review
+  failures before one targeted retry; do not retry indefinitely or silently
+  switch to a paid/fallback model.
+- Verify actual diffs and relevant checks before integration or closing work.
+  Worker exit code zero alone is not evidence of success. Commit reviewed
+  changes before dispatching dependent work from the new baseline.
+- Persist assignments and recovery information in Beads. A deterministic
+  completion watcher should wake the coordinator; an idle chat is not itself
+  a supervisor. Completion monitoring requires Pi and the host to remain
+  running; on restart, recover unfinished/completed runs from persisted state.
+- Public pushes/deployments, destructive data operations, credential changes,
+  and new paid services still require explicit owner authorization. Stop and
+  report genuine architectural or safety blockers rather than guessing.
 
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:46cd31e7 -->
 ## Beads Issue Tracker
