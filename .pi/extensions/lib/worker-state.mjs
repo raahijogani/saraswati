@@ -43,3 +43,39 @@ export function acknowledge(directory, completions) {
   for (const completion of completions) ids.add(completion.runId);
   writeJson(path, [...ids]);
 }
+
+export function claimCoordinator(directory, sessionId) {
+  const manifestPath = join(directory, 'manifest.json');
+  const notifiedPath = join(directory, 'notified.json');
+
+  const manifest = readJson(manifestPath, { version: 1, jobs: [] });
+  if (!manifest || manifest.version !== 1) {
+    throw new Error('Invalid worker manifest version');
+  }
+  if (!Array.isArray(manifest.jobs)) {
+    throw new Error('Invalid worker manifest jobs');
+  }
+  for (const job of manifest.jobs) {
+    if (!job || typeof job.id !== 'string' || !/^[a-z0-9][a-z0-9.-]{0,80}$/.test(job.id)) {
+      throw new Error('Invalid worker run ID');
+    }
+  }
+
+  manifest.coordinatorSessionId = sessionId;
+
+  const unreviewedIds = new Set(
+    manifest.jobs.filter(job => !job.reviewed).map(job => job.id)
+  );
+
+  const rawNotified = readJson(notifiedPath, []);
+  const notified = new Set(Array.isArray(rawNotified) ? rawNotified : []);
+  for (const id of unreviewedIds) {
+    notified.delete(id);
+  }
+
+  mkdirSync(directory, { recursive: true });
+  writeJson(notifiedPath, [...notified]);
+  writeJson(manifestPath, manifest);
+
+  return manifest;
+}

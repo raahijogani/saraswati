@@ -48,10 +48,14 @@ mismatches count as failures. A retry needs a fresh run ID and a reviewed plan.
 
 Monitoring works only while the host and Pi are running. Results survive Pi
 restarts; recover assignments from Beads, then use `/worker-monitor claim` to
-transfer notification ownership to the current session. `/worker-monitor` shows
-monitor ownership and scans immediately. Mark reviewed runs in the manifest to
-avoid unnecessary notifications. Logs, prompts and settings are local and ignored
-by Git; record durable task outcomes and recovery pointers in Beads.
+transfer notification ownership to the current session. Explicit claim replays
+unreviewed completed jobs even if previously notified (normal reload does not
+reset acknowledgments). Review integration must check each job's `reviewed` and
+`disposition` in `manifest.jobs` before repeating app actions: recovery provides at-least-once delivery,
+not exactly-once across crashes. `/worker-monitor` shows monitor ownership and scans
+immediately. Mark reviewed runs in the manifest to avoid unnecessary notifications.
+Logs, prompts and settings are local and ignored by Git; record durable task outcomes
+and recovery pointers in Beads.
 
 ## Orchestration checks
 
