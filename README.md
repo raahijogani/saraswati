@@ -31,14 +31,34 @@ in understanding call for a detour.
 
 ## Project status
 
-Initial foundations are implemented and locally tested: a containerized FastAPI
-health service, a PostgreSQL/SQLAlchemy graph schema with Alembic migrations, and
-a static Tauri/React desktop shell using Computer Modern and the specified
-palette. These are scaffolds, not a working learning application: accounts,
-planning, teaching, graph APIs, and frontend/backend integration remain in Beads.
-The frontend web build is verified; a complete native desktop release is not yet
-validated. The initial integration target is a local Docker backend and a local
-Tauri desktop app.
+Initial foundations are implemented and locally tested:
+- **Backend and database infrastructure**: A containerized FastAPI health service,
+  Docker Compose environment, PostgreSQL persistence, and Alembic migrations.
+- **Graph and learner repositories**: Owner-scoped knowledge graph repository with
+  bounded queries, cycle-safe traversal, and keyset pagination; qualitative
+  five-dimension learner state tracking.
+- **Authentication foundations**: Persistence helpers and cryptographic
+  primitives for Argon2id passwords, opaque sessions, and a durable first-account
+  bootstrap flag, but *not* login/auth HTTP routes or user-facing account provisioning.
+- **Frontend desktop shell**: Minimal Tauri v2 / React shell featuring Vim-style
+  panel and target focus navigation, uniform hint jumps, and an accessible command
+  palette styled with Computer Modern typography and the specified palette.
+
+These foundations provide structural scaffolding rather than a working learning
+application:
+- User-facing auth routes, frontend-to-backend feature integration, real graph
+  APIs, lesson planning, teaching loops, document uploads, and online search
+  remain unfinished.
+- The desktop shell displays static placeholders (including a placeholder graph
+  canvas and a read-only request input) rather than a functional knowledge graph
+  or active curriculum.
+- Host web unit tests, production web builds (`tsc && vite build`), and Rust
+  formatting are verified; full native Tauri desktop compilation and installers
+  are not yet validated.
+- Remote deployment behind an Nginx TLS reverse proxy, reachable only through
+  Tailscale, is a design target per [SPECS.md](SPECS.md), not a deployment already
+  configured or tested. Initial integration targets a local Docker
+  backend and a local desktop app.
 
 ## Documentation
 
@@ -46,6 +66,7 @@ Tauri desktop app.
   deployment, frontend stack, visual design, panels, and layouts.
 - [Agent and contributor guidance](AGENTS.md): implementation constraints,
   autonomous development authority, and how to use these documents.
-- [Frontend scaffold](frontend/README.md): frontend build/test commands.
+- [Frontend desktop shell](frontend/README.md): developer check entrypoints,
+  keyboard navigation reference, and frontend architecture.
 - [Development worker orchestration](scripts/README.md): Gemini worker execution,
   completion monitoring, and recovery. Project work is tracked with `bd`.
