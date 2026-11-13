@@ -1,8 +1,7 @@
 /** Deterministic worker completion wakeups. No model polling or task auto-approval. */
 import { join } from 'node:path';
-import { mkdirSync } from 'node:fs';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { pendingCompletions, acknowledge, readJson, writeJson } from './lib/worker-state.mjs';
+import { pendingCompletions, acknowledge, readJson, claimCoordinator } from './lib/worker-state.mjs';
 
 export default function (pi: ExtensionAPI) {
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -46,15 +45,12 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.registerCommand('worker-monitor', {
-    description: 'Worker completion monitor: claim this coordinator session, scan, or show status',
+    description: 'Worker completion monitor: claim this coordinator session (replays unreviewed completed jobs even if previously notified; normal reload does not), scan, or show status',
     handler: async (args, ctx) => {
       const state = join(ctx.cwd, '.pi', 'worker-state');
       const path = join(state, 'manifest.json');
       if (args.trim() === 'claim') {
-        mkdirSync(state, { recursive: true });
-        const manifest = readJson(path, { version: 1, jobs: [] });
-        manifest.coordinatorSessionId = ctx.sessionManager.getSessionId();
-        writeJson(path, manifest);
+        claimCoordinator(state, ctx.sessionManager.getSessionId());
         context = ctx;
         directory = state;
         scan();
