@@ -27,6 +27,7 @@ export function useFocusRegistry(
   const {
     rootRef,
     alphabet = DEFAULT_HINT_ALPHABET,
+    enabled = true,
     onHintModeChange,
     onFocusChange,
   } = options;
@@ -119,8 +120,15 @@ export function useFocusRegistry(
     [checkFocusFallback],
   );
 
+  // When disabling, close any existing hints WITHOUT restoring prior focus
+  useEffect(() => {
+    if (!enabled && (isHintModeRef.current || hintsRef.current.length > 0)) {
+      exitHintMode(false, undefined, false);
+    }
+  }, [enabled, exitHintMode]);
+
   const enterHintMode = useCallback(() => {
-    if (isHintModeRef.current) return;
+    if (!enabled || isHintModeRef.current) return;
 
     const root = getRoot();
     const eligibleTargets = queryRegisteredTargets(root);
@@ -153,7 +161,7 @@ export function useFocusRegistry(
     setAnnouncement(
       `Hint mode activated. ${hintItems.length} targets available. Type label to jump, or Escape to cancel.`,
     );
-  }, [alphabet, getRoot]);
+  }, [alphabet, enabled, getRoot]);
 
   const navigatePanel = useCallback(
     (direction: 1 | -1) => {
@@ -252,6 +260,10 @@ export function useFocusRegistry(
   // Global keydown handler and observers
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (!enabled) {
+        return;
+      }
+
       // Safety bypass checks apply in EVERY mode (modifiers, defaultPrevented, IME, typing, iframe, etc.)
       if (shouldBypassKeyboard(e)) {
         return;
@@ -432,6 +444,7 @@ export function useFocusRegistry(
   }, [
     alphabet,
     checkFocusFallback,
+    enabled,
     enterHintMode,
     exitHintMode,
     navigatePanel,
