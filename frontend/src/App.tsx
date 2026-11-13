@@ -1,6 +1,18 @@
+import { useFocusRegistry, HintOverlay } from "./keyboard";
+
 export default function App(): JSX.Element {
+  const { hints, typedQuery, announcement, isHintMode } = useFocusRegistry();
+
   return (
-    <div className="flex h-screen w-screen flex-col bg-background text-foreground font-serif selection:bg-accent/30 selection:text-foreground">
+    <div className="relative flex h-screen w-screen flex-col bg-background text-foreground font-serif selection:bg-accent/30 selection:text-foreground">
+      {/* Screen-reader live announcement region and hint badges */}
+      <HintOverlay
+        hints={hints}
+        typedQuery={typedQuery}
+        announcement={announcement}
+        isHintMode={isHintMode}
+      />
+
       {/* Top Application Header */}
       <header className="flex h-10 items-center justify-between border-b border-foreground/20 px-4 text-xs tracking-wider">
         <span className="font-bold text-accent">SARASWATI</span>
@@ -12,7 +24,10 @@ export default function App(): JSX.Element {
         {/* Left: Lesson Plans Panel Placeholder */}
         <section
           aria-labelledby="lesson-plans-heading"
-          className="w-72 shrink-0 border-r border-foreground/20 p-4 flex flex-col justify-between"
+          data-focus-panel="lesson-plans"
+          data-focus-panel-order="1"
+          tabIndex={0}
+          className="w-72 shrink-0 border-r border-foreground/20 p-4 flex flex-col justify-between focus:outline-none focus:ring-1 focus:ring-accent"
         >
           <div>
             <h2
@@ -21,7 +36,12 @@ export default function App(): JSX.Element {
             >
               Lesson Plans
             </h2>
-            <div className="border border-dashed border-foreground/20 p-3 rounded text-xs text-foreground/60">
+            <div
+              tabIndex={0}
+              data-focus-target="lesson-plans-placeholder"
+              data-focus-target-order="1"
+              className="border border-dashed border-foreground/20 p-3 rounded text-xs text-foreground/60 focus:outline-none focus:ring-1 focus:ring-accent"
+            >
               No lesson plans yet. Request a topic below to begin.
             </div>
           </div>
@@ -33,7 +53,10 @@ export default function App(): JSX.Element {
         {/* Center: Knowledge Graph Overview Placeholder */}
         <section
           aria-labelledby="knowledge-graph-heading"
-          className="flex-1 p-4 flex flex-col items-center justify-center border-foreground/20"
+          data-focus-panel="knowledge-graph"
+          data-focus-panel-order="2"
+          tabIndex={0}
+          className="flex-1 p-4 flex flex-col items-center justify-center border-foreground/20 focus:outline-none focus:ring-1 focus:ring-accent"
         >
           <div className="max-w-md text-center">
             <h2
@@ -46,7 +69,12 @@ export default function App(): JSX.Element {
               Knowledge graph overview is empty. Select or create a lesson plan
               to visualize concepts and learner mastery.
             </p>
-            <div className="h-32 w-full border border-dashed border-foreground/20 rounded flex items-center justify-center text-xs text-foreground/40 font-mono">
+            <div
+              tabIndex={0}
+              data-focus-target="knowledge-graph-canvas"
+              data-focus-target-order="1"
+              className="h-32 w-full border border-dashed border-foreground/20 rounded flex items-center justify-center text-xs text-foreground/40 font-mono focus:outline-none focus:ring-1 focus:ring-accent"
+            >
               [ Graph canvas placeholder ]
             </div>
           </div>
@@ -54,7 +82,12 @@ export default function App(): JSX.Element {
       </main>
 
       {/* Bottom: Learning Request and Document Upload Input Area */}
-      <footer className="border-t border-foreground/20 p-4 bg-background">
+      <footer
+        data-focus-panel="learning-inputs"
+        data-focus-panel-order="3"
+        tabIndex={0}
+        className="border-t border-foreground/20 p-4 bg-background focus:outline-none focus:ring-1 focus:ring-accent"
+      >
         <form onSubmit={(e) => e.preventDefault()} className="space-y-3">
           <div>
             <label
@@ -67,6 +100,8 @@ export default function App(): JSX.Element {
               id="learning-request"
               type="text"
               readOnly
+              data-focus-target="learning-request-input"
+              data-focus-target-order="1"
               placeholder="Enter a concept to learn (e.g., Eigenvectors, Gradient Descent)..."
               className="w-full bg-background border border-foreground/30 rounded px-3 py-2 text-xs text-foreground placeholder-foreground/40 focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent"
             />
@@ -83,6 +118,8 @@ export default function App(): JSX.Element {
               id="document-upload"
               type="file"
               disabled
+              data-focus-target="document-upload-input"
+              data-focus-target-order="2"
               className="block w-full text-xs text-foreground/50 file:mr-3 file:py-1.5 file:px-3 file:rounded file:border file:border-foreground/20 file:bg-foreground/5 file:text-foreground file:text-xs file:font-serif focus:outline-none focus:ring-1 focus:ring-accent"
             />
           </div>
