@@ -49,6 +49,17 @@ for verified status rather than assuming every specification is implemented.
 These subagent requirements describe the application's runtime AI architecture,
 not a requirement to delegate repository development work.
 
+## Build and test guidance
+
+- Run `make check` for the repository quality gates, or `make check-api` and
+  `make check-db` for targeted container-only backend/database checks.
+- See [frontend/README.md](frontend/README.md) for frontend commands and
+  [scripts/README.md](scripts/README.md) for all check targets and orchestration.
+- Database checks create isolated Docker resources. Do not run backend
+  dependencies or services on the host.
+- Keep changes scoped to their Bead and distinguish worker-reported checks from
+  coordinator-verified acceptance.
+
 ## Autonomous development authority
 
 The project owner authorized the coordinator to own autonomous development,
