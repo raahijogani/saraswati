@@ -73,6 +73,9 @@ functionality. See [README.md](README.md) for the overview and
   Gate bootstrap with an operator-supplied one-time secret and consume bootstrap
   state atomically and durably, so concurrent requests cannot claim multiple
   first accounts and deleting users does not reopen registration.
+- Share authentication-attempt limits in PostgreSQL so protection is consistent
+  across API processes and survives API restarts. Use short-lived hashed subject
+  keys and bounded cleanup rather than introducing Redis or a paid service.
 - These are implementation requirements, not a claim that authentication or
   tailnet deployment is already implemented or verified.
 
