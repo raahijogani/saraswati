@@ -64,3 +64,45 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/tests -p 'test
 
 These are host orchestration tests. Application backend/database code and its
 tests must still run inside Docker.
+
+## Developer check runner
+
+A location-independent check script is available at `scripts/check.sh`, also
+accessible via the root `Makefile`.
+
+```bash
+# Run all checks sequentially (stops on first failure)
+make check
+# or: ./scripts/check.sh all
+
+# Show available check targets
+make help
+# or: ./scripts/check.sh --help
+```
+
+### Targets and environments
+
+- `frontend` (`make check-frontend`): Runs host `npm ci`, `npm test`, and
+  `npm run build` inside `frontend/`, and verifies Rust formatting with
+  `cargo fmt --manifest-path src-tauri/Cargo.toml --check`.
+  *Note:* This validates frontend web assets, unit tests, and Rust source format.
+  A full native Tauri desktop application build is not yet verified in these checks.
+- `orchestration` (`make check-orchestration`): Runs development worker orchestration
+  unit tests (`node --test` and host Python `unittest` on `scripts/tests/`).
+  Host Python is used strictly for these development tooling tests.
+- `api` (`make check-api`): Builds the `test` stage of `backend/Dockerfile` and
+  runs `pytest` inside an isolated, disposable container (`docker run --rm`)
+  using a unique per-invocation image tag. Backend Python and its dependencies
+  never run on the host. The temporary image tag is cleaned up automatically via
+  an exit trap upon completion or failure.
+- `db` (`make check-db`): Invokes `db/test.sh` inside `db/`, which runs PostgreSQL
+  16 in an ephemeral container, applies Alembic migrations up/down/up, and runs
+  database schema integrity tests inside Docker.
+- `compose` (`make check-compose`): Invokes `deploy/test-compose.sh`, which exercises
+  full Docker Compose lifecycle, health check readiness, migrations, in-container
+  API health verification, and data persistence across service restarts in strict
+  isolation.
+- `all` (`make check`): Runs `frontend`, `api`, `db`, `compose`, and `orchestration`
+  sequentially, stopping on the first failure.
+
+*Note:* Learning workflows remain under development and are not implemented.
