@@ -22,16 +22,8 @@ Available targets:
 EOF
 }
 
-# Unique image tag tracking for safe api cleanup
-API_TEST_IMAGE=""
-
 cleanup() {
     local exit_code=$?
-    if [ -n "${API_TEST_IMAGE:-}" ]; then
-        echo "==> Cleaning up API test image: ${API_TEST_IMAGE}"
-        docker rmi "${API_TEST_IMAGE}" >/dev/null 2>&1 || true
-        API_TEST_IMAGE=""
-    fi
     exit "${exit_code}"
 }
 
@@ -56,15 +48,7 @@ check_api() {
     echo "========================================================================"
     echo "==> [check: api] Running backend API tests in Docker..."
     echo "========================================================================"
-    local run_id
-    run_id="check-$$-$(date +%s%N 2>/dev/null || date +%s)"
-    API_TEST_IMAGE="saraswati-api:${run_id}"
-
-    docker build --target test -t "${API_TEST_IMAGE}" -f "${REPO_ROOT}/backend/Dockerfile" "${REPO_ROOT}"
-    docker run --rm "${API_TEST_IMAGE}"
-
-    docker rmi "${API_TEST_IMAGE}" >/dev/null 2>&1 || true
-    API_TEST_IMAGE=""
+    bash "${REPO_ROOT}/backend/test.sh"
 }
 
 check_db() {

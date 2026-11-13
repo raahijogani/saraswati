@@ -19,6 +19,8 @@ FROM base AS test
 WORKDIR /app/backend
 
 COPY backend/tests/ ./tests/
+COPY db/alembic.ini /app/db/alembic.ini
+COPY db/alembic /app/db/alembic
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir /app/db ".[test]"
 RUN chown -R appuser:appuser /app
