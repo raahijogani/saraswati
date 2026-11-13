@@ -94,11 +94,14 @@ make help
 - `orchestration` (`make check-orchestration`): Runs development worker orchestration
   unit tests (`node --test` and host Python `unittest` on `scripts/tests/`).
   Host Python is used strictly for these development tooling tests.
-- `api` (`make check-api`): Builds the `test` stage of `backend/Dockerfile` and
-  runs `pytest` inside an isolated, disposable container (`docker run --rm`)
-  using a unique per-invocation image tag. Backend Python and its dependencies
-  never run on the host. The temporary image tag is cleaned up automatically via
-  an exit trap upon completion or failure.
+- `api` (`make check-api`): Delegates to `backend/test.sh`, which builds the
+  `test` stage of `backend/Dockerfile` from the repository root, starts disposable
+  PostgreSQL 16 on a unique private Docker network, applies Alembic migrations,
+  then runs `pytest` in a named API container. It uses explicit disposable database
+  credentials rather than an inherited `DATABASE_URL`, publishes no ports, and
+  keeps PostgreSQL data in ephemeral tmpfs storage. Exit and signal cleanup removes
+  only that invocation's containers, network and uniquely tagged image. Backend
+  Python and its dependencies never run on the host.
 - `db` (`make check-db`): Invokes `db/test.sh` inside `db/`, which runs PostgreSQL
   16 in an ephemeral container, applies Alembic migrations up/down/up, and runs
   database schema integrity tests inside Docker.
