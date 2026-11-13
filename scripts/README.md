@@ -58,7 +58,7 @@ by Git; record durable task outcomes and recovery pointers in Beads.
 Run from the repository root (no model calls):
 
 ```bash
-node --test scripts/tests/worker-state.test.mjs
+node --test scripts/tests/*.test.mjs
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/tests -p 'test_*.py'
 ```
 

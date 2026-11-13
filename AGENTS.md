@@ -3,8 +3,9 @@
 ## Project context
 
 Saraswati is a keyboard-driven, graph-based learning application with a separate,
-remotely hostable backend. This repository currently contains planning documents,
-not an application implementation.
+remotely hostable backend. Initial API, database, and desktop scaffolds are
+implemented; the learning workflows remain under development. See README.md
+for verified status rather than assuming every specification is implemented.
 
 - Read [README.md](README.md) for the project overview.
 - Read [SPECS.md](SPECS.md) for detailed product requirements and the planned stack.

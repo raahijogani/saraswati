@@ -67,18 +67,19 @@ This protocol applies when ending a Beads implementation workflow. It is subordi
 
 ## Build & Test
 
-_Add your build and test commands here_
-
-```bash
-# Example:
-# npm install
-# npm test
-```
+Use [frontend/README.md](frontend/README.md) for frontend commands and
+[scripts/README.md](scripts/README.md) for orchestration checks. Backend tests
+run in Docker: `docker build --target test -t saraswati-api:test backend`, then
+`docker run --rm saraswati-api:test`. Database checks run with
+`cd db && bash test.sh`; the script creates isolated Docker resources. Do not
+run backend dependencies or services on the host.
 
 ## Architecture Overview
 
-_Planned, not yet implemented — full details in [SPECS.md](SPECS.md)._ (Tauri/React frontend, Docker backend, per-user knowledge graph of concept nodes joined by typed directed edges, per-node learner model. Lesson-plan pipeline: pick the target node, expand backwards through prerequisite concepts until the user's existing knowledge is reached, then prune and merge the subgraph. AI tasks run as communicating subagents sharing learner and graph state.)
+_Foundations implemented; learning workflows remain planned — full requirements
+in [SPECS.md](SPECS.md), verified status in [README.md](README.md)._ (Tauri/React frontend, Docker backend, per-user knowledge graph of concept nodes joined by typed directed edges, per-node learner model. Lesson-plan pipeline: pick the target node, expand backwards through prerequisite concepts until the user's existing knowledge is reached, then prune and merge the subgraph. AI tasks run as communicating subagents sharing learner and graph state.)
 
 ## Conventions & Patterns
 
-_Add your project-specific conventions here_
+Follow [AGENTS.md](AGENTS.md), keep work scoped to its Bead, and distinguish
+worker-reported checks from coordinator-verified acceptance.

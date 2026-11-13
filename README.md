@@ -31,13 +31,21 @@ in understanding call for a detour.
 
 ## Project status
 
-This repository currently contains planning documentation only; there is no
-application implementation or runnable setup yet. The initial testing target is
-a local Docker backend and a local Tauri desktop app.
+Initial foundations are implemented and locally tested: a containerized FastAPI
+health service, a PostgreSQL/SQLAlchemy graph schema with Alembic migrations, and
+a static Tauri/React desktop shell using Computer Modern and the specified
+palette. These are scaffolds, not a working learning application: accounts,
+planning, teaching, graph APIs, and frontend/backend integration remain in Beads.
+The frontend web build is verified; a complete native desktop release is not yet
+validated. The initial integration target is a local Docker backend and a local
+Tauri desktop app.
 
 ## Documentation
 
 - [Product specifications](SPECS.md): learning behavior, data model, AI integration,
   deployment, frontend stack, visual design, panels, and layouts.
-- [Agent and contributor guidance](AGENTS.md): implementation constraints and how
-  to use these documents.
+- [Agent and contributor guidance](AGENTS.md): implementation constraints,
+  autonomous development authority, and how to use these documents.
+- [Frontend scaffold](frontend/README.md): frontend build/test commands.
+- [Development worker orchestration](scripts/README.md): Gemini worker execution,
+  completion monitoring, and recovery. Project work is tracked with `bd`.

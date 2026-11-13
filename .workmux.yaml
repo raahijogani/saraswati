@@ -1,0 +1,7 @@
+# Explicitly override any global Pi/Codex default for implementation worktrees.
+agent: agy
+mode: window
+post_create: []
+panes:
+  - command: python3 scripts/agy_worker.py
+    focus: true
