@@ -9,14 +9,18 @@ WORKDIR /app
 RUN groupadd -r -g 10001 appuser && \
     useradd -r -u 10001 -g appuser -d /app -s /bin/false appuser
 
-COPY pyproject.toml ./
-COPY src/ ./src/
+COPY db/pyproject.toml ./db/pyproject.toml
+COPY db/src/ ./db/src/
+COPY backend/pyproject.toml ./backend/pyproject.toml
+COPY backend/src/ ./backend/src/
 
 FROM base AS test
 
-COPY tests/ ./tests/
+WORKDIR /app/backend
+
+COPY backend/tests/ ./tests/
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir ".[test]"
+    pip install --no-cache-dir /app/db ".[test]"
 RUN chown -R appuser:appuser /app
 
 USER appuser
@@ -25,8 +29,10 @@ CMD ["pytest", "-v"]
 
 FROM base AS runtime
 
+WORKDIR /app/backend
+
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir "."
+    pip install --no-cache-dir /app/db .
 RUN chown -R appuser:appuser /app
 
 USER appuser

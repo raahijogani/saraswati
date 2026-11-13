@@ -60,7 +60,7 @@ check_api() {
     run_id="check-$$-$(date +%s%N 2>/dev/null || date +%s)"
     API_TEST_IMAGE="saraswati-api:${run_id}"
 
-    docker build --target test -t "${API_TEST_IMAGE}" -f "${REPO_ROOT}/backend/Dockerfile" "${REPO_ROOT}/backend"
+    docker build --target test -t "${API_TEST_IMAGE}" -f "${REPO_ROOT}/backend/Dockerfile" "${REPO_ROOT}"
     docker run --rm "${API_TEST_IMAGE}"
 
     docker rmi "${API_TEST_IMAGE}" >/dev/null 2>&1 || true
