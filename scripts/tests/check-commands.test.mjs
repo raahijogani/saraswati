@@ -39,6 +39,14 @@ function setupFixture(t) {
   copyFileSync(CHECK_SCRIPT_PATH, checkScript);
   chmodSync(checkScript, 0o755);
 
+  // Stub backend/test.sh
+  const backendScript = join(repoDir, 'backend/test.sh');
+  writeFileSync(
+    backendScript,
+    `#!/usr/bin/env bash\necho "backend:pwd:$(pwd)" >> "${logFile}"\nif [ "\${STUB_BACKEND_FAIL:-}" = "1" ]; then\n    exit 1\nfi\n`
+  );
+  chmodSync(backendScript, 0o755);
+
   // Stub db/test.sh
   const dbScript = join(repoDir, 'db/test.sh');
   writeFileSync(dbScript, `#!/usr/bin/env bash\necho "db:pwd:$(pwd)" >> "${logFile}"\n`);
@@ -201,83 +209,25 @@ test('frontend check dispatch and execution inside frontend/ with spaces in path
   );
 });
 
-test('api check builds and runs test target, cleaning up only owned unique image tag', (t) => {
-  const { repoDir, runCheck, getLogLines, getDockerCalls } = setupFixture(t);
+test('api check delegates to backend/test.sh from arbitrary cwd with spaces in path', (t) => {
+  const { runCheck, getLogLines } = setupFixture(t);
 
   const res = runCheck(['api'], { cwd: tmpdir() });
   assert.equal(res.status, 0);
 
   const lines = getLogLines();
-  assert.equal(lines.length, 3);
-
-  // Line 0: docker build
-  const buildLine = lines[0];
-  assert.match(buildLine, /^docker:build --target test -t (saraswati-api:check-[^\s]+) -f /);
-
-  const tagMatch = buildLine.match(/-t (saraswati-api:check-[^\s]+)/);
-  assert.ok(tagMatch, 'Image tag must follow saraswati-api:check-* pattern');
-  const ownedTag = tagMatch[1];
-
-  // Robust argv assertions distinguishing arguments with spaces
-  const dockerCalls = getDockerCalls();
-  assert.equal(dockerCalls.length, 3);
-
-  const buildArgs = dockerCalls[0];
-  assert.equal(buildArgs[0], 'build');
-  assert.equal(buildArgs[1], '--target');
-  assert.equal(buildArgs[2], 'test');
-  assert.equal(buildArgs[3], '-t');
-  assert.equal(buildArgs[4], ownedTag);
-  assert.equal(buildArgs[5], '-f');
-  assert.equal(buildArgs[6], join(repoDir, 'backend/Dockerfile'));
-  assert.equal(buildArgs[7], repoDir);
-  assert.equal(buildArgs.length, 8);
-
-  // Line 1: docker run --rm
-  assert.equal(lines[1], `docker:run --rm ${ownedTag}`);
-  assert.deepEqual(dockerCalls[1], ['run', '--rm', ownedTag]);
-
-  // Line 2: docker rmi
-  assert.equal(lines[2], `docker:rmi ${ownedTag}`);
-  assert.deepEqual(dockerCalls[2], ['rmi', ownedTag]);
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^backend:pwd:/);
 });
 
-test('api check cleans up owned image tag on failure and preserves failure code', (t) => {
-  const { repoDir, runCheck, getLogLines, getDockerCalls } = setupFixture(t);
+test('api check propagates failure exit code from backend/test.sh', (t) => {
+  const { runCheck } = setupFixture(t);
 
   const res = runCheck(['api'], {
     cwd: tmpdir(),
-    env: { STUB_DOCKER_FAIL_RUN: '1' },
+    env: { STUB_BACKEND_FAIL: '1' },
   });
   assert.equal(res.status, 1);
-
-  const lines = getLogLines();
-  assert.equal(lines.length, 3);
-
-  const buildLine = lines[0];
-  const tagMatch = buildLine.match(/-t (saraswati-api:check-[^\s]+)/);
-  assert.ok(tagMatch);
-  const ownedTag = tagMatch[1];
-
-  const dockerCalls = getDockerCalls();
-  assert.equal(dockerCalls.length, 3);
-
-  const buildArgs = dockerCalls[0];
-  assert.equal(buildArgs[0], 'build');
-  assert.equal(buildArgs[1], '--target');
-  assert.equal(buildArgs[2], 'test');
-  assert.equal(buildArgs[3], '-t');
-  assert.equal(buildArgs[4], ownedTag);
-  assert.equal(buildArgs[5], '-f');
-  assert.equal(buildArgs[6], join(repoDir, 'backend/Dockerfile'));
-  assert.equal(buildArgs[7], repoDir);
-  assert.equal(buildArgs.length, 8);
-
-  assert.equal(lines[1], `docker:run --rm ${ownedTag}`);
-  assert.deepEqual(dockerCalls[1], ['run', '--rm', ownedTag]);
-
-  assert.equal(lines[2], `docker:rmi ${ownedTag}`);
-  assert.deepEqual(dockerCalls[2], ['rmi', ownedTag]);
 });
 
 test('db and compose checks dispatch to respective scripts', (t) => {
@@ -322,6 +272,7 @@ test('all check stops on first failure and executes sequentially', (t) => {
   assert.match(failLines[1], /^npm:test:/);
   // Must NOT have run build or subsequent api/db/compose/orchestration checks
   assert.ok(!failLines.some((l) => l.startsWith('npm:run build')));
+  assert.ok(!failLines.some((l) => l.startsWith('backend:')));
   assert.ok(!failLines.some((l) => l.startsWith('docker:')));
   assert.ok(!failLines.some((l) => l.startsWith('db:')));
   assert.ok(!failLines.some((l) => l.startsWith('compose:')));
