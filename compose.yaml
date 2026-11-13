@@ -1,0 +1,56 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-saraswati}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-saraswati}
+      POSTGRES_DB: ${POSTGRES_DB:-saraswati}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-saraswati} -d ${POSTGRES_DB:-saraswati}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  migration:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.compose
+    image: ${SARASWATI_IMAGE:-saraswati-api:local}
+    working_dir: /app/db
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://saraswati:saraswati@db:5432/saraswati}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.compose
+    image: ${SARASWATI_IMAGE:-saraswati-api:local}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://saraswati:saraswati@db:5432/saraswati}
+      SARASWATI_ALLOWED_ORIGINS: '${SARASWATI_ALLOWED_ORIGINS:-["http://localhost:5173"]}'
+    ports:
+      - "${API_BIND_IP:-127.0.0.1}:${API_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      migration:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+volumes:
+  db_data:
