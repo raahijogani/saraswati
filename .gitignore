@@ -1,4 +1,3 @@
-
 # Beads / Dolt files (added by bd init)
 .dolt/
 *.db
@@ -14,3 +13,26 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+
+# Python packaging and virtual environments
+*.egg-info/
+.eggs/
+.venv/
+venv/
+build/
+
+# Node dependencies and build output
+node_modules/
+dist/
+dist-ssr/
+
+# Rust / Tauri target and generated outputs
+target/
+src-tauri/target/
+src-tauri/gen/
+
+# Test coverage artifacts
+.coverage
+coverage/
+htmlcov/
+.nyc_output/
