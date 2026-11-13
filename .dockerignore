@@ -1,0 +1,49 @@
+# Version control & project tracker metadata
+.git/
+.gitignore
+.gitattributes
+.agents/
+.beads/
+.pi/
+.workmux/
+
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Python packaging & build artifacts
+build/
+dist/
+*.egg-info/
+.venv/
+env/
+venv/
+
+# Rust target directories
+target/
+**/target/
+frontend/src-tauri/target/
+
+# Node & Tauri frontend build artifacts
+node_modules/
+frontend/node_modules/
+frontend/dist/
+
+# Local configuration, environment files, and logs
+.env
+.env.*
+!.env.example
+*.log
+**/*.log
+deploy/*.log
+
+# OS metadata
+.DS_Store
+Thumbs.db
