@@ -5,6 +5,9 @@ from saraswati_db.auth_models import (
     AuthCredential,
     AuthSession,
 )
+from saraswati_db.auth_rate_models import (
+    AuthRateLimitBucket,
+)
 from saraswati_db.models import (
     Base,
     Concept,
@@ -32,4 +35,5 @@ __all__ = [
     "AuthCredential",
     "AuthSession",
     "AuthBootstrapState",
+    "AuthRateLimitBucket",
 ]
