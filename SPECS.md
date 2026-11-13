@@ -56,6 +56,25 @@ functionality. See [README.md](README.md) for the overview and
 - For initial testing, run a local backend container and a local Tauri frontend.
 - The backend must also be deployable in Docker on a server, with the frontend
   able to connect remotely.
+- The initial remote deployment runs behind an Nginx TLS reverse proxy. Its DNS
+  name is resolved through Tailscale DNS, and access is restricted to devices in
+  the Tailscale mesh. Do not expose a public listener as a deployment default.
+- Keep the API on loopback or a private Docker network behind the proxy. Trust
+  forwarded headers only from explicitly configured proxy addresses. Tailnet
+  membership does not replace application authentication, and clients must still
+  validate the server certificate; never disable TLS verification.
+
+### Account access
+
+- Use opaque, revocable server-side sessions, storing only session-token hashes
+  in PostgreSQL. Hash passwords with Argon2id and keep desktop session credentials
+  in the operating system's secure credential store, not browser local storage.
+- Initially support first-account bootstrap, then disable public registration.
+  Gate bootstrap with an operator-supplied one-time secret and consume bootstrap
+  state atomically and durably, so concurrent requests cannot claim multiple
+  first accounts and deleting users does not reopen registration.
+- These are implementation requirements, not a claim that authentication or
+  tailnet deployment is already implemented or verified.
 
 ### User data
 
