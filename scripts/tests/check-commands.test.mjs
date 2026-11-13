@@ -56,11 +56,24 @@ function setupFixture(t) {
     chmodSync(filePath, 0o755);
   };
 
+  const dockerLogFile = join(baseDir, 'docker-argv.jsonl');
+
   // Stub docker: logs invocations, handles mock failure on run, logs rmi
+  // Logs both traditional line and JSON argv to distinguish arguments with spaces
   writeStub(
     'docker',
     `
 echo "docker:$*" >> "${logFile}"
+args_json="["
+sep=""
+for arg in "$@"; do
+    escaped=$(printf '%s' "$arg" | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g')
+    args_json="\${args_json}\${sep}\\"\${escaped}\\""
+    sep=","
+done
+args_json="\${args_json}]"
+echo "\${args_json}" >> "${dockerLogFile}"
+
 if [ "$1" = "run" ] && [ "\${STUB_DOCKER_FAIL_RUN:-}" = "1" ]; then
     exit 1
 fi
@@ -132,7 +145,19 @@ exit 0
     }
   };
 
-  return { baseDir, repoDir, checkScript, logFile, runCheck, getLogLines };
+  const getDockerCalls = () => {
+    try {
+      return readFileSync(dockerLogFile, 'utf-8')
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .map((l) => JSON.parse(l));
+    } catch {
+      return [];
+    }
+  };
+
+  return { baseDir, repoDir, checkScript, logFile, dockerLogFile, runCheck, getLogLines, getDockerCalls };
 }
 
 test('help and unknown argument dispatch handling', (t) => {
@@ -177,7 +202,7 @@ test('frontend check dispatch and execution inside frontend/ with spaces in path
 });
 
 test('api check builds and runs test target, cleaning up only owned unique image tag', (t) => {
-  const { repoDir, runCheck, getLogLines } = setupFixture(t);
+  const { repoDir, runCheck, getLogLines, getDockerCalls } = setupFixture(t);
 
   const res = runCheck(['api'], { cwd: tmpdir() });
   assert.equal(res.status, 0);
@@ -188,22 +213,37 @@ test('api check builds and runs test target, cleaning up only owned unique image
   // Line 0: docker build
   const buildLine = lines[0];
   assert.match(buildLine, /^docker:build --target test -t (saraswati-api:check-[^\s]+) -f /);
-  assert.ok(buildLine.includes(join(repoDir, 'backend/Dockerfile')));
-  assert.ok(buildLine.endsWith(join(repoDir, 'backend')));
 
   const tagMatch = buildLine.match(/-t (saraswati-api:check-[^\s]+)/);
   assert.ok(tagMatch, 'Image tag must follow saraswati-api:check-* pattern');
   const ownedTag = tagMatch[1];
 
+  // Robust argv assertions distinguishing arguments with spaces
+  const dockerCalls = getDockerCalls();
+  assert.equal(dockerCalls.length, 3);
+
+  const buildArgs = dockerCalls[0];
+  assert.equal(buildArgs[0], 'build');
+  assert.equal(buildArgs[1], '--target');
+  assert.equal(buildArgs[2], 'test');
+  assert.equal(buildArgs[3], '-t');
+  assert.equal(buildArgs[4], ownedTag);
+  assert.equal(buildArgs[5], '-f');
+  assert.equal(buildArgs[6], join(repoDir, 'backend/Dockerfile'));
+  assert.equal(buildArgs[7], repoDir);
+  assert.equal(buildArgs.length, 8);
+
   // Line 1: docker run --rm
   assert.equal(lines[1], `docker:run --rm ${ownedTag}`);
+  assert.deepEqual(dockerCalls[1], ['run', '--rm', ownedTag]);
 
   // Line 2: docker rmi
   assert.equal(lines[2], `docker:rmi ${ownedTag}`);
+  assert.deepEqual(dockerCalls[2], ['rmi', ownedTag]);
 });
 
 test('api check cleans up owned image tag on failure and preserves failure code', (t) => {
-  const { runCheck, getLogLines } = setupFixture(t);
+  const { repoDir, runCheck, getLogLines, getDockerCalls } = setupFixture(t);
 
   const res = runCheck(['api'], {
     cwd: tmpdir(),
@@ -219,8 +259,25 @@ test('api check cleans up owned image tag on failure and preserves failure code'
   assert.ok(tagMatch);
   const ownedTag = tagMatch[1];
 
+  const dockerCalls = getDockerCalls();
+  assert.equal(dockerCalls.length, 3);
+
+  const buildArgs = dockerCalls[0];
+  assert.equal(buildArgs[0], 'build');
+  assert.equal(buildArgs[1], '--target');
+  assert.equal(buildArgs[2], 'test');
+  assert.equal(buildArgs[3], '-t');
+  assert.equal(buildArgs[4], ownedTag);
+  assert.equal(buildArgs[5], '-f');
+  assert.equal(buildArgs[6], join(repoDir, 'backend/Dockerfile'));
+  assert.equal(buildArgs[7], repoDir);
+  assert.equal(buildArgs.length, 8);
+
   assert.equal(lines[1], `docker:run --rm ${ownedTag}`);
+  assert.deepEqual(dockerCalls[1], ['run', '--rm', ownedTag]);
+
   assert.equal(lines[2], `docker:rmi ${ownedTag}`);
+  assert.deepEqual(dockerCalls[2], ['rmi', ownedTag]);
 });
 
 test('db and compose checks dispatch to respective scripts', (t) => {
