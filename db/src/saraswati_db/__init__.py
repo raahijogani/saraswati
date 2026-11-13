@@ -1,5 +1,10 @@
 """Saraswati database package."""
 
+from saraswati_db.auth_models import (
+    AuthBootstrapState,
+    AuthCredential,
+    AuthSession,
+)
 from saraswati_db.models import (
     Base,
     Concept,
@@ -24,4 +29,7 @@ __all__ = [
     "LearnerState",
     "LEARNER_DIMENSIONS",
     "default_learner_dimensions",
+    "AuthCredential",
+    "AuthSession",
+    "AuthBootstrapState",
 ]
