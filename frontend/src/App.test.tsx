@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, act } from "@testing-library/react";
-import { useState } from "react";
+import React, { useState } from "react";
 import App from "./App";
 import { TOKENS } from "./tokens";
 import {
@@ -9,6 +9,18 @@ import {
   useFocusRegistry,
   HintOverlay,
 } from "./keyboard";
+
+// Polyfill ResizeObserver and scrollIntoView for jsdom
+if (typeof window !== "undefined" && !window.ResizeObserver) {
+  window.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+if (typeof Element !== "undefined" && !Element.prototype.scrollIntoView) {
+  Element.prototype.scrollIntoView = () => {};
+}
 
 describe("Saraswati Minimal Desktop Shell & Visual Tokens", () => {
   it("renders startup layout placeholders", () => {
@@ -681,5 +693,394 @@ describe("Target Disappearance, Empty Registry, and Lifecycle Cleanup", () => {
 
     addEventListenerSpy.mockRestore();
     removeEventListenerSpy.mockRestore();
+  });
+});
+
+describe("Command Palette Whole-App Integration", () => {
+  it("opens command palette with Ctrl+K even from readonly request input and focuses search", async () => {
+    const { container } = render(<App />);
+
+    const requestInput = container.querySelector("#learning-request") as HTMLInputElement;
+    expect(requestInput).toBeInTheDocument();
+    expect(requestInput).toHaveAttribute("readonly");
+
+    act(() => {
+      requestInput.focus();
+    });
+    expect(document.activeElement).toBe(requestInput);
+
+    // Press Ctrl+K from the readonly request input
+    act(() => {
+      fireEvent.keyDown(requestInput, { key: "k", ctrlKey: true });
+    });
+
+    const searchInput = screen.getByRole("combobox", { name: /search commands/i });
+    expect(searchInput).toBeInTheDocument();
+    expect(document.activeElement).toBe(searchInput);
+  });
+
+  it("toggles command palette with Meta+K", async () => {
+    render(<App />);
+
+    // Initially closed
+    expect(screen.queryByRole("combobox", { name: /search commands/i })).not.toBeInTheDocument();
+
+    // Meta+K opens
+    act(() => {
+      fireEvent.keyDown(window, { key: "k", metaKey: true });
+    });
+    expect(screen.getByRole("combobox", { name: /search commands/i })).toBeInTheDocument();
+
+    // Meta+K closes
+    act(() => {
+      fireEvent.keyDown(window, { key: "k", metaKey: true });
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(screen.queryByRole("combobox", { name: /search commands/i })).not.toBeInTheDocument();
+
+    // Meta+K re-opens
+    act(() => {
+      fireEvent.keyDown(window, { key: "k", metaKey: true });
+    });
+    expect(screen.getByRole("combobox", { name: /search commands/i })).toBeInTheDocument();
+  });
+
+  it("restores exact prior actual target upon Escape cancellation", async () => {
+    const { container } = render(<App />);
+
+    const lessonTarget = container.querySelector('[data-focus-target="lesson-plans-placeholder"]') as HTMLElement;
+    act(() => {
+      lessonTarget.focus();
+    });
+    expect(document.activeElement).toBe(lessonTarget);
+
+    // Open palette with Ctrl+K
+    act(() => {
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    });
+    const searchInput = screen.getByRole("combobox", { name: /search commands/i });
+    expect(searchInput).toBeInTheDocument();
+
+    // Cancel with Escape
+    act(() => {
+      fireEvent.keyDown(searchInput, { key: "Escape" });
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    expect(screen.queryByRole("combobox", { name: /search commands/i })).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(lessonTarget);
+  });
+
+  it("focus-plan/graph/request actions close modal and focus actual target without restoration overriding selection", async () => {
+    const { container } = render(<App />);
+
+    const requestInput = container.querySelector("#learning-request") as HTMLInputElement;
+    const lessonPanel = container.querySelector('[data-focus-panel="lesson-plans"]') as HTMLElement;
+    const graphPanel = container.querySelector('[data-focus-panel="knowledge-graph"]') as HTMLElement;
+
+    // Start with request input focused
+    act(() => {
+      requestInput.focus();
+    });
+    expect(document.activeElement).toBe(requestInput);
+
+    // 1. Select 'Focus Lesson Plans Panel'
+    act(() => {
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    });
+    const lessonPlanOption = screen.getByText("Focus Lesson Plans Panel").closest('[role="option"]');
+    expect(lessonPlanOption).toBeInTheDocument();
+    act(() => {
+      if (lessonPlanOption) fireEvent.click(lessonPlanOption);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    expect(screen.queryByRole("combobox", { name: /search commands/i })).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(lessonPanel);
+    expect(document.activeElement).not.toBe(requestInput);
+
+    // 2. Select 'Focus Knowledge Graph Panel'
+    act(() => {
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    });
+    const graphOption = screen.getByText("Focus Knowledge Graph Panel").closest('[role="option"]');
+    expect(graphOption).toBeInTheDocument();
+    act(() => {
+      if (graphOption) fireEvent.click(graphOption);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    expect(screen.queryByRole("combobox", { name: /search commands/i })).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(graphPanel);
+
+    // 3. Select 'Focus Lesson Plan Request Input'
+    act(() => {
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    });
+    const requestOption = screen.getByText("Focus Lesson Plan Request Input").closest('[role="option"]');
+    expect(requestOption).toBeInTheDocument();
+    act(() => {
+      if (requestOption) fireEvent.click(requestOption);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    expect(screen.queryByRole("combobox", { name: /search commands/i })).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(requestInput);
+  });
+
+  it("displays backend-only actions as disabled with honest reasons, and supports filtering and empty state", async () => {
+    render(<App />);
+
+    act(() => {
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    });
+
+    // Verify disabled actions with honest reasons
+    const createReq = screen.getByText("Create Request").closest('[role="option"]');
+    expect(createReq).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByText("Backend request service unavailable in initial scaffold")).toBeInTheDocument();
+
+    const selectPlan = screen.getByText("Select Lesson Plan").closest('[role="option"]');
+    expect(selectPlan).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByText("No lesson plans available")).toBeInTheDocument();
+
+    const currentLesson = screen.getByText("Current Lesson").closest('[role="option"]');
+    expect(currentLesson).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByText("No active lesson selected")).toBeInTheDocument();
+
+    // Clicking disabled action does nothing (palette stays open)
+    act(() => {
+      if (createReq) fireEvent.click(createReq);
+    });
+    expect(screen.getByRole("combobox", { name: /search commands/i })).toBeInTheDocument();
+
+    // Filtering by search term
+    const searchInput = screen.getByRole("combobox", { name: /search commands/i });
+    act(() => {
+      fireEvent.change(searchInput, { target: { value: "knowledge" } });
+    });
+    expect(screen.getByText("Focus Knowledge Graph Panel")).toBeInTheDocument();
+    expect(screen.queryByText("Focus Lesson Plans Panel")).not.toBeInTheDocument();
+
+    // Empty state
+    act(() => {
+      fireEvent.change(searchInput, { target: { value: "no-matching-command-xyz" } });
+    });
+    expect(screen.getByText("No commands found.")).toBeInTheDocument();
+    expect(screen.queryByText("Focus Knowledge Graph Panel")).not.toBeInTheDocument();
+  });
+
+  it("while hints active, shortcut opens dialog, clears hints without focus restore, and Vim keys are not intercepted on dialog non-editable focus", async () => {
+    const { container } = render(<App />);
+
+    const lessonTarget = container.querySelector('[data-focus-target="lesson-plans-placeholder"]') as HTMLElement;
+    act(() => {
+      lessonTarget.focus();
+    });
+    expect(document.activeElement).toBe(lessonTarget);
+
+    // Enter hint mode with 'f'
+    fireEvent.keyDown(window, { key: "f" });
+    expect(screen.getByTestId("hint-badge-a")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(/hint mode activated/i);
+
+    // Open palette with Ctrl+K while hints active
+    act(() => {
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    });
+
+    // Hints should be cleared immediately
+    expect(screen.queryByTestId("hint-badge-a")).not.toBeInTheDocument();
+
+    // Search input should be opened and focused directly
+    const searchInput = screen.getByRole("combobox", { name: /search commands/i });
+    expect(searchInput).toBeInTheDocument();
+    expect(document.activeElement).toBe(searchInput);
+
+    // Focus a non-editable element in the dialog, e.g. the listbox
+    const listbox = screen.getByRole("listbox");
+    act(() => {
+      listbox.focus();
+    });
+    expect(document.activeElement).toBe(listbox);
+
+    // Press Vim navigation keys on non-editable dialog element
+    fireEvent.keyDown(listbox, { key: "h" });
+    fireEvent.keyDown(listbox, { key: "l" });
+    fireEvent.keyDown(listbox, { key: "j" });
+    fireEvent.keyDown(listbox, { key: "k" });
+    fireEvent.keyDown(listbox, { key: "f" });
+
+    // Focus registry should NOT intercept: hint badges not triggered
+    expect(screen.queryByTestId(/^hint-badge-/)).not.toBeInTheDocument();
+    // Active element still on dialog element, not moved to background panels
+    expect(document.activeElement).toBe(listbox);
+  });
+
+  it("allows typing f, h, j, k, l normally into search input without triggering Vim actions", async () => {
+    render(<App />);
+
+    act(() => {
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    });
+
+    const searchInput = screen.getByRole("combobox", { name: /search commands/i }) as HTMLInputElement;
+    expect(searchInput).toBeInTheDocument();
+    expect(document.activeElement).toBe(searchInput);
+
+    // Typing keys 'f', 'h', 'j', 'k', 'l' on the input
+    act(() => {
+      fireEvent.keyDown(searchInput, { key: "f" });
+      fireEvent.change(searchInput, { target: { value: "f" } });
+    });
+    // Hint mode must not activate
+    expect(screen.queryByTestId(/^hint-badge-/)).not.toBeInTheDocument();
+    expect(searchInput.value).toBe("f");
+
+    act(() => {
+      fireEvent.keyDown(searchInput, { key: "h" });
+      fireEvent.change(searchInput, { target: { value: "fh" } });
+    });
+    expect(searchInput.value).toBe("fh");
+
+    act(() => {
+      fireEvent.keyDown(searchInput, { key: "j" });
+      fireEvent.change(searchInput, { target: { value: "fhj" } });
+    });
+    expect(searchInput.value).toBe("fhj");
+
+    act(() => {
+      fireEvent.keyDown(searchInput, { key: "k" });
+      fireEvent.change(searchInput, { target: { value: "fhjk" } });
+    });
+    expect(searchInput.value).toBe("fhjk");
+
+    act(() => {
+      fireEvent.keyDown(searchInput, { key: "l" });
+      fireEvent.change(searchInput, { target: { value: "fhjkl" } });
+    });
+    expect(searchInput.value).toBe("fhjkl");
+    expect(screen.queryByTestId(/^hint-badge-/)).not.toBeInTheDocument();
+  });
+
+  it("keeps Tab and Shift-Tab inside Radix dialog, then restores prior focus on close", async () => {
+    const { container } = render(<App />);
+
+    const lessonTarget = container.querySelector('[data-focus-target="lesson-plans-placeholder"]') as HTMLElement;
+    act(() => {
+      lessonTarget.focus();
+    });
+    expect(document.activeElement).toBe(lessonTarget);
+
+    act(() => {
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    });
+
+    const searchInput = screen.getByRole("combobox", { name: /search commands/i });
+    expect(document.activeElement).toBe(searchInput);
+
+    // The search input is the only tabbable item. jsdom has no native Tab
+    // traversal: assert Radix prevents escape at BOTH boundaries, not merely
+    // that dispatching a synthetic key leaves focus unchanged.
+    for (const shiftKey of [false, true]) {
+      const tab = new KeyboardEvent("keydown", {
+        key: "Tab", shiftKey, bubbles: true, cancelable: true,
+      });
+      act(() => { searchInput.dispatchEvent(tab); });
+      expect(tab.defaultPrevented).toBe(true);
+      expect(screen.getByRole("dialog")).toContainElement(document.activeElement as HTMLElement);
+      expect(document.activeElement).toBe(searchInput);
+    }
+
+    // Close palette with Escape
+    act(() => {
+      fireEvent.keyDown(document.activeElement || searchInput, { key: "Escape" });
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    // Prior focus element restored
+    expect(document.activeElement).toBe(lessonTarget);
+  });
+
+  it("falls back to header Commands trigger button when prior element is unavailable or disconnected", async () => {
+    render(<App />);
+
+    const triggerBtn = screen.getByRole("button", { name: /commands/i });
+    expect(triggerBtn).toBeInTheDocument();
+
+    // Ensure document.body is active (no prior focused app element)
+    act(() => {
+      document.body.focus();
+    });
+
+    // Open palette
+    act(() => {
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    });
+    const searchInput = screen.getByRole("combobox", { name: /search commands/i });
+    expect(searchInput).toBeInTheDocument();
+
+    // Cancel with Escape
+    act(() => {
+      fireEvent.keyDown(searchInput, { key: "Escape" });
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    // Stale/missing prior falls back safely to header trigger button
+    expect(document.activeElement).toBe(triggerBtn);
+  });
+
+  it("executes reliably under React.StrictMode with selected action running exactly once", async () => {
+    const { container } = render(
+      <React.StrictMode>
+        <App />
+      </React.StrictMode>
+    );
+
+    const lessonPanel = container.querySelector('[data-focus-panel="lesson-plans"]') as HTMLElement;
+    const requestInput = container.querySelector("#learning-request") as HTMLInputElement;
+    const panelFocus = vi.spyOn(lessonPanel, "focus");
+
+    act(() => {
+      requestInput.focus();
+    });
+    expect(document.activeElement).toBe(requestInput);
+
+    // Open via Ctrl+K under StrictMode
+    act(() => {
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    });
+    const searchInput = screen.getByRole("combobox", { name: /search commands/i });
+    expect(searchInput).toBeInTheDocument();
+    expect(document.activeElement).toBe(searchInput);
+
+    // Select Focus Lesson Plans Panel
+    const option = screen.getByText("Focus Lesson Plans Panel").closest('[role="option"]');
+    act(() => {
+      if (option) fireEvent.click(option);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    // Dialog closed and the selected action ran exactly once under StrictMode.
+    expect(screen.queryByRole("combobox", { name: /search commands/i })).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(lessonPanel);
+    expect(panelFocus).toHaveBeenCalledTimes(1);
+    panelFocus.mockRestore();
   });
 });

@@ -21,6 +21,7 @@ export interface HintItem {
 export interface FocusRegistryOptions {
   rootRef?: React.RefObject<HTMLElement | null>;
   alphabet?: readonly string[];
+  enabled?: boolean;
   onHintModeChange?: (active: boolean) => void;
   onFocusChange?: (panelId: string | null, targetId: string | null) => void;
 }

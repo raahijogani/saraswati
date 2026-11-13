@@ -1,7 +1,53 @@
+import { useState, useRef, useCallback, useMemo } from "react";
 import { useFocusRegistry, HintOverlay } from "./keyboard";
+import { CommandPalette, createScaffoldActions, useCommandShortcut } from "./commands";
 
 export default function App(): JSX.Element {
-  const { hints, typedQuery, announcement, isHintMode } = useFocusRegistry();
+  const [isPaletteOpen, setIsPaletteOpen] = useState(false);
+  const triggerButtonRef = useRef<HTMLButtonElement | null>(null);
+  const priorElementRef = useRef<HTMLElement | null>(null);
+
+  const { hints, typedQuery, announcement, isHintMode } = useFocusRegistry({
+    enabled: !isPaletteOpen,
+  });
+
+  const openPalette = useCallback(() => {
+    priorElementRef.current = (
+      document.activeElement && document.activeElement !== document.body
+        ? document.activeElement
+        : null
+    ) as HTMLElement | null;
+    setIsPaletteOpen(true);
+  }, []);
+
+  const closePalette = useCallback(() => {
+    setIsPaletteOpen(false);
+  }, []);
+
+  const handleOpenChange = useCallback(
+    (open: boolean) => {
+      if (open) {
+        openPalette();
+      } else {
+        closePalette();
+      }
+    },
+    [openPalette, closePalette],
+  );
+
+  const togglePalette = useCallback(() => {
+    if (isPaletteOpen) {
+      closePalette();
+    } else {
+      openPalette();
+    }
+  }, [isPaletteOpen, openPalette, closePalette]);
+
+  useCommandShortcut(togglePalette, true);
+
+  const actions = useMemo(() => {
+    return createScaffoldActions({ triggerRef: triggerButtonRef });
+  }, []);
 
   return (
     <div className="relative flex h-screen w-screen flex-col bg-background text-foreground font-serif selection:bg-accent/30 selection:text-foreground">
@@ -13,9 +59,30 @@ export default function App(): JSX.Element {
         isHintMode={isHintMode}
       />
 
+      {/* Accessible controlled Command Palette */}
+      <CommandPalette
+        open={isPaletteOpen}
+        onOpenChange={handleOpenChange}
+        actions={actions}
+        triggerRef={triggerButtonRef}
+        priorElementRef={priorElementRef}
+      />
+
       {/* Top Application Header */}
       <header className="flex h-10 items-center justify-between border-b border-foreground/20 px-4 text-xs tracking-wider">
-        <span className="font-bold text-accent">SARASWATI</span>
+        <div className="flex items-center gap-4">
+          <span className="font-bold text-accent">SARASWATI</span>
+          <button
+            ref={triggerButtonRef}
+            type="button"
+            onClick={() => handleOpenChange(!isPaletteOpen)}
+            className="flex items-center gap-1.5 rounded border border-foreground/20 bg-background px-2 py-0.5 text-[11px] text-foreground/80 hover:text-accent hover:border-accent focus:outline-none focus:ring-1 focus:ring-accent font-serif"
+            aria-label="Commands"
+          >
+            <span>Commands</span>
+            <kbd className="text-[10px] text-foreground/40 font-serif">Ctrl+K</kbd>
+          </button>
+        </div>
         <span className="text-foreground/60">Startup: No lesson plan selected</span>
       </header>
 
