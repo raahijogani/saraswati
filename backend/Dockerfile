@@ -40,4 +40,4 @@ RUN chown -R appuser:appuser /app
 USER appuser
 
 EXPOSE 8000
-CMD ["uvicorn", "saraswati_api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "saraswati_api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers", "--no-access-log"]
