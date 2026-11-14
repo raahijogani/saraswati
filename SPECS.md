@@ -76,6 +76,11 @@ functionality. See [README.md](README.md) for the overview and
 - Share authentication-attempt limits in PostgreSQL so protection is consistent
   across API processes and survives API restarts. Use short-lived hashed subject
   keys and bounded cleanup rather than introducing Redis or a paid service.
+- Refuse API startup when required database configuration is missing or invalid,
+  or authentication settings are malformed. Report constant, redacted errors.
+  An absent bootstrap secret is valid and disables bootstrap; transient database
+  outages are request-time failures, not configuration errors. Construct database
+  resources lazily without import-time connections.
 - These are implementation requirements, not a claim that authentication or
   tailnet deployment is already implemented or verified.
 
