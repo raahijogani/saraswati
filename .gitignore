@@ -7,6 +7,8 @@
 
 # Local orchestration state: prompts, logs, credentials/settings and result markers
 .pi/worker-state/
+# Project-local Pi package checkouts; only pinned declarations are versioned
+.pi/git/
 .env
 .env.*
 !.env.example

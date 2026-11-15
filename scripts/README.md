@@ -57,6 +57,43 @@ immediately. Mark reviewed runs in the manifest to avoid unnecessary notificatio
 Logs, prompts and settings are local and ignored by Git; record durable task outcomes
 and recovery pointers in Beads.
 
+## Optional Pi ACP provider trial
+
+The project declares `fdkevin0/pi-agy-acp` at commit
+`19f4c26b09d78266f94fbd85740a6edc5ca3df00` in `.pi/settings.json`.
+Its resource lists are intentionally empty: normal coordinator sessions do not
+load the provider or change their model/cache-warming behavior. A trial worker
+must explicitly load `.pi/git/github.com/fdkevin0/pi-agy-acp/index.ts` with
+`pi --no-extensions -e <absolute-extension-path>`, select provider
+`antigravity-acp`, model `gemini-3.8-flash`, and thinking level `high`.
+The Git checkout is a local dependency cache, not versioned source.
+
+This is **not yet an active worker backend**. The existing `agy_worker.py`
+runner and manifest remain unchanged. An isolated live probe reached the ACP
+server but failed authentication; no implementation workers have been relaunched
+through this provider. A successful model listing or process exit code does not
+prove inference: inspect the final assistant `stopReason` and actual response.
+
+Set `PI_AGY_COMMAND=/usr/sbin/agy` and a separate, absolute `PI_AGY_HOME` under
+ignored `.pi/worker-state/` for **each** concurrent Pi worker. Create the home
+with private directory permissions and use a restrictive umask. Never reuse the
+normal AGY profile: the extension cleans conversation artifacts inside its home.
+Its documented authentication setup may copy an existing OAuth token into that
+private cache; this trial was explicitly approved by the operator. Never commit
+or print the cache, tokens, login URLs, or raw authentication logs.
+
+If the isolated profile needs authentication, the operator can run this in a
+local terminal after setting `PI_AGY_HOME` to that worker's private home:
+
+```bash
+/usr/sbin/agy acp --login --gemini-dir "$PI_AGY_HOME" --app-data-dir agy
+```
+
+Keep real-task dispatch blocked until a bounded Gemini-only response succeeds
+and tool permissions/cancellation are verified. ACP and Pi tools are not a
+security sandbox. Do not enable YOLO permissions or use another provider as an
+automatic authentication fallback.
+
 ## Orchestration checks
 
 Run from the repository root (no model calls):

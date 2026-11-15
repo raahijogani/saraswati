@@ -69,9 +69,14 @@ explicit project policy overrides the conservative Git default below:
 - The coordinator may create worktrees, assign and review tasks, run checks,
   update/close Beads, and make local development commits and merges without
   asking for routine approval. Keep changes attributable to their task.
-- Use Antigravity (`agy`) with explicit Gemini models for implementation workers.
-  Reserve OpenAI-backed Codex/Pi usage for substantial planning, review, and
-  integration decisions; do not use it as a polling or implementation worker.
+- Prefer Antigravity (`agy`) with explicit Gemini models for implementation
+  workers. The owner temporarily authorized OpenAI-backed implementation to
+  unblock application development while AGY authentication is deferred. Keep
+  those tasks narrow and honor the existing usage limits (50% weekly ceiling
+  or five-hour allowance exhaustion, whichever comes first). Do not spend more
+  time on AGY setup unless the owner asks; do not introduce paid API services.
+  OpenAI remains responsible for substantial planning, review, and integration,
+  not polling.
 - Initially run at most three implementation workers concurrently, each owning
   a disjoint scope and a bounded task with a 15-minute execution limit. Review
   failures before one targeted retry; do not retry indefinitely or silently

@@ -1,0 +1,11 @@
+{
+  "packages": [
+    {
+      "source": "git:github.com/fdkevin0/pi-agy-acp@19f4c26b09d78266f94fbd85740a6edc5ca3df00",
+      "extensions": [],
+      "skills": [],
+      "prompts": [],
+      "themes": []
+    }
+  ]
+}
