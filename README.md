@@ -32,29 +32,32 @@ in understanding call for a detour.
 ## Project status
 
 Initial foundations are implemented and locally tested:
-- **Backend and database infrastructure**: A containerized FastAPI health service,
-  Docker Compose environment, PostgreSQL persistence, and Alembic migrations.
+- **Backend and database infrastructure**: A containerized FastAPI service with
+  a health probe, PostgreSQL persistence, and Alembic migrations, tested locally
+  with Docker Compose.
 - **Graph and learner repositories**: Owner-scoped knowledge graph repository with
   bounded queries, cycle-safe traversal, and keyset pagination; qualitative
   five-dimension learner state tracking.
-- **Authentication foundations**: Persistence helpers and cryptographic
-  primitives for Argon2id passwords, opaque sessions, and a durable first-account
-  bootstrap flag, but *not* login/auth HTTP routes or user-facing account provisioning.
+- **Authentication**: Backend bootstrap, login, session lookup, and logout under
+  `/api/v1/auth`, with Argon2id passwords, revocable opaque sessions, and shared
+  PostgreSQL rate limits. These routes are not yet connected to the desktop UI.
 - **Frontend desktop shell**: Minimal Tauri v2 / React shell featuring Vim-style
   panel and target focus navigation, uniform hint jumps, and an accessible command
-  palette styled with Computer Modern typography and the specified palette.
+  palette styled with Computer Modern typography and the specified palette. A
+  generic JSON API transport and generated compile-time OpenAPI types are available
+  independently of UI integration.
 
 These foundations provide structural scaffolding rather than a working learning
 application:
-- User-facing auth routes, frontend-to-backend feature integration, real graph
-  APIs, lesson planning, teaching loops, document uploads, and online search
-  remain unfinished.
+- Desktop account and keyring integration, frontend-to-backend UI connectivity,
+  domain graph APIs, lesson planning, teaching loops, document uploads, and online
+  search remain unfinished.
 - The desktop shell displays static placeholders (including a placeholder graph
   canvas and a read-only request input) rather than a functional knowledge graph
   or active curriculum.
-- Host web unit tests, production web builds (`tsc && vite build`), and Rust
-  formatting are verified; full native Tauri desktop compilation and installers
-  are not yet validated.
+- Host web unit tests, production web builds enforcing the offline OpenAPI schema
+  drift gate (`npm run build`), and Rust formatting are verified; full native
+  Tauri desktop compilation and installers are not yet validated.
 - Remote deployment behind an Nginx TLS reverse proxy, reachable only through
   Tailscale, is a design target per [SPECS.md](SPECS.md), not a deployment already
   configured or tested. Initial integration targets a local Docker
@@ -66,6 +69,8 @@ application:
   deployment, frontend stack, visual design, panels, and layouts.
 - [Agent and contributor guidance](AGENTS.md): implementation constraints,
   autonomous development authority, and how to use these documents.
+- [Backend API contract](backend/API.md): implemented v1 endpoints, auth error formats,
+  and upcoming API conventions.
 - [Frontend desktop shell](frontend/README.md): developer check entrypoints,
   keyboard navigation reference, and frontend architecture.
 - [Development worker orchestration](scripts/README.md): Gemini worker execution,
