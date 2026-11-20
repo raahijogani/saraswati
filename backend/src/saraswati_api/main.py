@@ -1,9 +1,16 @@
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 import json
 import os
-from typing import Sequence
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.orm import Session, sessionmaker
+
+from saraswati_api.auth.config import AuthSettings
+from saraswati_api.auth.routes import build_auth_dependency, create_auth_router
+from saraswati_api.auth.runtime import AuthRuntime, auth_runtime_context
+from saraswati_api.auth.service import AuthService, AuthServiceError
 
 DEFAULT_ALLOWED_ORIGINS: list[str] = ["http://localhost:5173"]
 
@@ -36,7 +43,12 @@ def parse_allowed_origins(env_val: str | None) -> list[str]:
     return parsed
 
 
-def create_app(allowed_origins: Sequence[str] | None = None) -> FastAPI:
+def create_app(
+    allowed_origins: Sequence[str] | None = None,
+    *,
+    auth_session_factory: sessionmaker[Session] | None = None,
+    auth_settings: AuthSettings | None = None,
+) -> FastAPI:
     """Application factory initializing FastAPI with configured CORS and routes."""
     if allowed_origins is None:
         origins = parse_allowed_origins(os.getenv("SARASWATI_ALLOWED_ORIGINS"))
@@ -47,10 +59,25 @@ def create_app(allowed_origins: Sequence[str] | None = None) -> FastAPI:
                 "Wildcard origin '*' is not allowed when credentials support is enabled"
             )
 
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        async with auth_runtime_context(
+            session_factory=auth_session_factory,
+            settings=auth_settings,
+        ) as runtime:
+            app.state.auth_runtime = runtime
+            try:
+                yield
+            finally:
+                app.state.auth_runtime = None
+
     application = FastAPI(
         title="Saraswati API",
         version="0.1.0",
+        lifespan=lifespan,
     )
+
+    application.state.auth_runtime = None
 
     application.add_middleware(
         CORSMiddleware,
@@ -59,6 +86,26 @@ def create_app(allowed_origins: Sequence[str] | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    def get_runtime() -> AuthRuntime:
+        runtime = getattr(application.state, "auth_runtime", None)
+        if not isinstance(runtime, AuthRuntime):
+            raise AuthServiceError("unavailable")
+        return runtime
+
+    def get_service() -> AuthService:
+        return get_runtime().service
+
+    def get_session_factory() -> sessionmaker[Session]:
+        return get_runtime().session_factory
+
+    application.include_router(
+        create_auth_router(
+            get_service=get_service,
+            get_session_factory=get_session_factory,
+        )
+    )
+    application.state.auth_principal_dependency = build_auth_dependency(get_service)
 
     @application.get("/health")
     async def health() -> dict[str, str]:
