@@ -5,10 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "npm run api:check && tsc && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "api:generate": "openapi-typescript ../backend/tests/fixtures/openapi-v1.json --output src/api/generated/v1.ts",
+    "api:check": "openapi-typescript ../backend/tests/fixtures/openapi-v1.json --output src/api/generated/v1.ts --check"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.3.1",
@@ -27,6 +29,7 @@
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
     "jsdom": "^25.0.1",
+    "openapi-typescript": "7.13.0",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.6.3",
