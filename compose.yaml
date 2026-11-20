@@ -38,6 +38,8 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://saraswati:saraswati@db:5432/saraswati}
       SARASWATI_ALLOWED_ORIGINS: '${SARASWATI_ALLOWED_ORIGINS:-["http://localhost:5173"]}'
+      SARASWATI_AUTH_SESSION_TTL_SECONDS: '${SARASWATI_AUTH_SESSION_TTL_SECONDS-604800}'
+      SARASWATI_AUTH_BOOTSTRAP_TOKEN: '${SARASWATI_AUTH_BOOTSTRAP_TOKEN-}'
     ports:
       - "${API_BIND_IP:-127.0.0.1}:${API_PORT:-8000}:8000"
     depends_on:
