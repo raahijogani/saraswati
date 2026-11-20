@@ -8,9 +8,10 @@ set -euo pipefail
 # 1. Clean build and startup using Compose.
 # 2. Sequential migration execution before API service readiness.
 # 3. In-container API health check via Python urllib (no host dependencies).
-# 4. Database schema migration version and table existence.
-# 5. Service restart and persistent named volume data retention.
-# 6. Isolated teardown of project-specific resources only.
+# 4. In-container authentication configuration environment variables match expected defaults.
+# 5. Database schema migration version and table existence.
+# 6. Service restart and persistent named volume data retention.
+# 7. Isolated teardown of project-specific resources only.
 # =============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -32,6 +33,8 @@ export POSTGRES_DB="saraswati"
 export DATABASE_URL="postgresql+psycopg://saraswati:saraswati@db:5432/saraswati"
 export API_PORT=0
 export API_BIND_IP="127.0.0.1"
+export SARASWATI_AUTH_SESSION_TTL_SECONDS="604800"
+export SARASWATI_AUTH_BOOTSTRAP_TOKEN=""
 export COMPOSE_PROFILES=""
 unset COMPOSE_FILE
 
@@ -167,7 +170,28 @@ except Exception as exc:
 '
 
 # -----------------------------------------------------------------------------
-# 6. Verify Migration Revision & Schema Tables in PostgreSQL
+# 6. Verify Authentication Environment Configuration in API Container
+# -----------------------------------------------------------------------------
+echo "==> Verifying auth environment variables inside the 'api' container..."
+compose exec -T api python3 -c '
+import os
+import sys
+
+expected_ttl = "604800"
+expected_bootstrap = ""
+
+actual_ttl = os.environ.get("SARASWATI_AUTH_SESSION_TTL_SECONDS")
+actual_bootstrap = os.environ.get("SARASWATI_AUTH_BOOTSTRAP_TOKEN")
+
+if actual_ttl != expected_ttl or actual_bootstrap != expected_bootstrap:
+    print("ERROR: Authentication environment variables mismatch.", file=sys.stderr)
+    sys.exit(1)
+
+print("SUCCESS: Authentication environment variables verified.")
+'
+
+# -----------------------------------------------------------------------------
+# 7. Verify Migration Revision & Schema Tables in PostgreSQL
 # -----------------------------------------------------------------------------
 echo "==> Verifying Alembic migration revision in PostgreSQL..."
 VERSION_NUM=$(compose exec -T db psql -U saraswati -d saraswati -t -A -c "
@@ -194,7 +218,7 @@ if [ "${TABLE_COUNT}" -lt 6 ]; then
 fi
 
 # -----------------------------------------------------------------------------
-# 7. Restart Persistence Test: Insert Row, Restart Services, Verify Row
+# 8. Restart Persistence Test: Insert Row, Restart Services, Verify Row
 # -----------------------------------------------------------------------------
 TEST_USER_ID="00000000-0000-0000-0000-000000000042"
 echo "==> Inserting test row into 'users' table (${TEST_USER_ID})..."
