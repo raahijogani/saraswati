@@ -30,7 +30,7 @@ make check-frontend
 This check target executes:
 1. `npm ci` — Installs pinned frontend dependencies cleanly.
 2. `npm test` — Runs the Vitest unit and integration test suite.
-3. `npm run build` — Validates TypeScript types and builds the web bundle (`tsc && vite build`).
+3. `npm run build` — Validates OpenAPI type parity, checks TypeScript types, and builds the web bundle (`npm run api:check && tsc && vite build`).
 4. `cargo fmt --manifest-path src-tauri/Cargo.toml --check` — Verifies Rust formatting for the Tauri desktop wrapper.
 
 ### Host Tools and Docker Separation
@@ -44,11 +44,40 @@ When working directly inside `frontend/`, the following verified individual comm
 ```bash
 npm ci                                                    # Clean dependency install
 npm test                                                  # Run Vitest test suite
-npm run build                                             # TypeScript check and Vite production build
+npm run build                                             # Drift check, TypeScript check, and Vite production build
+npm run api:check                                         # Verify generated TypeScript matches OpenAPI fixture
+npm run api:generate                                      # Regenerate src/api/generated/v1.ts from OpenAPI fixture
 cargo fmt --manifest-path src-tauri/Cargo.toml --check    # Check Rust formatting
 ```
 
 > **Note**: Full native desktop application builds (`npm run tauri build` or OS installer packages) require additional system dependencies and are not yet validated in the repository check suite. Development validation relies on the web test suite, web bundle compilation, and Rust code formatting.
+
+## OpenAPI Type Generation and Drift Gate
+
+The frontend includes compile-time TypeScript types generated from the backend's checked OpenAPI snapshot:
+- **Snapshot input**: `../backend/tests/fixtures/openapi-v1.json`
+- **Generated types**: `src/api/generated/v1.ts`
+
+The generated types describe paths, operation parameters, and request and response shapes. They do not validate runtime data or enforce authorization, and the desktop UI does not yet use them to connect to the backend.
+
+### Commands
+
+```bash
+npm run api:check     # Check that src/api/generated/v1.ts is up to date with the snapshot (exits non-zero on drift; does not modify files)
+npm run api:generate  # Regenerate src/api/generated/v1.ts from the snapshot fixture
+```
+
+### Build Drift Gate
+
+The production build (`npm run build`) runs `npm run api:check` before executing `tsc && vite build`. Any drift between the committed OpenAPI fixture and generated TypeScript types fails the build deterministically offline, without requiring a running backend or database.
+
+### Updating the OpenAPI Schema
+
+When intentional API changes are made in the backend:
+1. Export the OpenAPI schema inside Docker using [../backend/export-openapi.sh](../backend/export-openapi.sh) into a temporary file (e.g. `/tmp/openapi-v1.json`) to verify export success before modifying committed files.
+2. After the export succeeds, replace `backend/tests/fixtures/openapi-v1.json` with the temporary file.
+3. Run `npm run api:generate` in `frontend/` to update `src/api/generated/v1.ts`.
+4. Validate with `npm run api:check` and `npm run build`.
 
 ## Keyboard Navigation Reference
 
