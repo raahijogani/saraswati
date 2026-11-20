@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   createApiTransport,
+  normalizeBackendOrigin,
   ApiTransportError,
   ERROR_MESSAGES,
 } from './transport';
@@ -1085,6 +1086,150 @@ describe('ApiTransport', () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(cancel).toHaveBeenCalledOnce();
       expect(vi.getTimerCount()).toBe(0);
+    });
+  });
+
+  describe('normalizeBackendOrigin helper', () => {
+    it('returns canonical origin outputs for valid base URLs', () => {
+      // Mixed-case remote, default port (443) and trailing slash
+      expect(normalizeBackendOrigin('HTTPS://API.Example.COM:443/')).toBe('https://api.example.com');
+      expect(normalizeBackendOrigin('https://api.example.com/')).toBe('https://api.example.com');
+      expect(normalizeBackendOrigin('https://api.example.com')).toBe('https://api.example.com');
+      expect(normalizeBackendOrigin('HTTPS://Sub.Domain.Example.com:443')).toBe('https://sub.domain.example.com');
+
+      // HTTPS nondefault port
+      expect(normalizeBackendOrigin('https://api.example.com:8443')).toBe('https://api.example.com:8443');
+      expect(normalizeBackendOrigin('https://api.example.com:8443/')).toBe('https://api.example.com:8443');
+
+      // Loopback IPv4
+      expect(normalizeBackendOrigin('http://127.0.0.1:8000')).toBe('http://127.0.0.1:8000');
+      expect(normalizeBackendOrigin('http://127.0.0.1:8000/')).toBe('http://127.0.0.1:8000');
+      expect(normalizeBackendOrigin('http://127.0.0.1')).toBe('http://127.0.0.1');
+      expect(normalizeBackendOrigin('http://127.0.0.1/')).toBe('http://127.0.0.1');
+      expect(normalizeBackendOrigin('http://localhost:8000')).toBe('http://localhost:8000');
+      expect(normalizeBackendOrigin('http://localhost:8000/')).toBe('http://localhost:8000');
+      expect(normalizeBackendOrigin('http://localhost')).toBe('http://localhost');
+      expect(normalizeBackendOrigin('http://localhost:80/')).toBe('http://localhost');
+
+      // Loopback IPv6
+      expect(normalizeBackendOrigin('http://[::1]:8080')).toBe('http://[::1]:8080');
+      expect(normalizeBackendOrigin('http://[::1]:8080/')).toBe('http://[::1]:8080');
+      expect(normalizeBackendOrigin('http://[::1]')).toBe('http://[::1]');
+      expect(normalizeBackendOrigin('http://[::1]/')).toBe('http://[::1]');
+      expect(normalizeBackendOrigin('http://[::1]:80/')).toBe('http://[::1]');
+    });
+
+    it('refuses lexical aliases, userinfo, paths, query, fragment, and whitespace', () => {
+      const invalidBases = [
+        // Lexical aliases / non-canonical loopback / remote HTTP
+        'http://127.1:8000',
+        'http://2130706433:8000',
+        'http://0177.0.0.1:8000',
+        'http://[0:0:0:0:0:0:0:1]:8000',
+        'http://example.com',
+        'http://192.168.1.1',
+        'https:/api.example.com',
+        'https://@api.example.com',
+        'https://api.example.com\\',
+        'https://api.example.com/a/..',
+        'ftp://localhost:8000',
+        // Userinfo
+        'http://user:pass@localhost:8000',
+        'https://user:pass@api.example.com',
+        'https://user@api.example.com',
+        // Paths
+        'http://localhost:8000/api',
+        'https://api.example.com/subpath',
+        'http://127.0.0.1:8000/foo/',
+        // Query
+        'http://localhost:8000?query=1',
+        'https://api.example.com?query=1',
+        // Fragment
+        'http://localhost:8000#hash',
+        'https://api.example.com#hash',
+        // Whitespace
+        ' http://localhost:8000',
+        'http://localhost:8000 ',
+        'https://api.example.com\n',
+        'https://api.example.com\t',
+        'http://local host:8000',
+        'https://api.example.com ',
+        '',
+        '   ',
+      ];
+
+      for (const base of invalidBases) {
+        expect(() => normalizeBackendOrigin(base)).toThrow(ApiTransportError);
+      }
+    });
+
+    it('refuses an untrusted object without invoking its throwing toString', () => {
+      let toStringCalled = false;
+      const untrusted = {
+        toString() {
+          toStringCalled = true;
+          throw new Error('toString must not be invoked');
+        },
+      };
+
+      expect(() => normalizeBackendOrigin(untrusted as unknown as string)).toThrow(ApiTransportError);
+      expect(toStringCalled).toBe(false);
+
+      expect(() => normalizeBackendOrigin(null as unknown as string)).toThrow(ApiTransportError);
+      expect(() => normalizeBackendOrigin(undefined as unknown as string)).toThrow(ApiTransportError);
+      expect(() => normalizeBackendOrigin(12345 as unknown as string)).toThrow(ApiTransportError);
+      expect(() => normalizeBackendOrigin(true as unknown as string)).toThrow(ApiTransportError);
+      expect(() => normalizeBackendOrigin(Symbol('origin') as unknown as string)).toThrow(ApiTransportError);
+    });
+
+    it('throws fresh constant error with no cause or raw input attached', () => {
+      const hostileString = 'CANARY_HOSTILE_INPUT_VALUE';
+      const hostileObj = {
+        toString() {
+          throw new Error('CANARY_OBJECT_TOSTRING_ERROR');
+        },
+      };
+
+      const errors = new Set<unknown>();
+      for (const input of [hostileString, hostileObj as unknown as string, 'http://localhost:8000/path', 'ftp://localhost', hostileString]) {
+        try {
+          normalizeBackendOrigin(input);
+          expect.unreachable('Should have thrown');
+        } catch (err) {
+          expect(err).toBeInstanceOf(ApiTransportError);
+          const transportErr = err as ApiTransportError;
+          expect(transportErr.code).toBe('configuration');
+          expect(transportErr.message).toBe(ERROR_MESSAGES.configuration);
+          expect(transportErr.status).toBeNull();
+          expect(transportErr.retryAfterSeconds).toBeNull();
+          expect('cause' in transportErr).toBe(false);
+          expect(JSON.stringify(transportErr)).not.toContain('CANARY_');
+          expect(errors.has(transportErr)).toBe(false);
+          errors.add(transportErr);
+        }
+      }
+    });
+
+    it('matches transport request URL with helper output for public path', async () => {
+      const baseUrl = 'HTTPS://API.Example.COM:8443/';
+      const expectedOrigin = normalizeBackendOrigin(baseUrl);
+      expect(expectedOrigin).toBe('https://api.example.com:8443');
+
+      const publicPath = '/api/v1/public/status?check=1';
+      const fakeFetch = vi.fn((_input: URL | RequestInfo, _init?: RequestInit) =>
+        Promise.resolve(createJsonResponse({ ok: true }))
+      );
+
+      const transport = createApiTransport({
+        baseUrl,
+        fetch: fakeFetch,
+      });
+
+      const res = await transport.request(publicPath, { auth: 'none' });
+      expect(res).toEqual({ ok: true });
+      expect(fakeFetch).toHaveBeenCalledOnce();
+      const calledUrl = fakeFetch.mock.calls[0][0];
+      expect(calledUrl).toBe(`${expectedOrigin}${publicPath}`);
     });
   });
 });

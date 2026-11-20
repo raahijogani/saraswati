@@ -152,40 +152,15 @@ function safeReleaseReader(reader: ReadableStreamDefaultReader<Uint8Array> | nul
   }
 }
 
-export function createApiTransport(options: CreateApiTransportOptions): ApiTransport {
-  if (!options || typeof options !== 'object') {
-    throw new ApiTransportError('configuration');
-  }
-
-  let baseUrl: string;
-  let timeoutMs: number;
-  let fetchFn: typeof globalThis.fetch;
-  let getAccessToken: (() => Promise<string | null>) | undefined;
-
-  try {
-    baseUrl = options.baseUrl;
-    if (typeof baseUrl !== 'string') {
-      throw new ApiTransportError('configuration');
-    }
-
-    const suppliedTimeout = options.timeoutMs;
-    timeoutMs = suppliedTimeout === undefined ? 10000 : suppliedTimeout;
-    if (
-      typeof timeoutMs !== 'number' ||
-      !Number.isInteger(timeoutMs) ||
-      timeoutMs < 100 ||
-      timeoutMs > 30000
-    ) {
-      throw new ApiTransportError('configuration');
-    }
-
-    const suppliedFetch = options.fetch;
-    fetchFn = suppliedFetch === undefined ? globalThis.fetch : suppliedFetch;
-    getAccessToken = options.getAccessToken;
-    if (typeof fetchFn !== 'function' || (getAccessToken !== undefined && typeof getAccessToken !== 'function')) {
-      throw new ApiTransportError('configuration');
-    }
-  } catch {
+/**
+ * Normalizes and validates a backend base URL into an origin string.
+ *
+ * This configuration check validates syntax and security constraints
+ * (HTTPS origin-only, HTTP exact loopback only), but says nothing about
+ * server reachability or trust.
+ */
+export function normalizeBackendOrigin(baseUrl: string): string {
+  if (typeof baseUrl !== 'string') {
     throw new ApiTransportError('configuration');
   }
 
@@ -235,6 +210,48 @@ export function createApiTransport(options: CreateApiTransportOptions): ApiTrans
   if (!pinnedOrigin || pinnedOrigin === 'null') {
     throw new ApiTransportError('configuration');
   }
+
+  return pinnedOrigin;
+}
+
+export function createApiTransport(options: CreateApiTransportOptions): ApiTransport {
+  if (!options || typeof options !== 'object') {
+    throw new ApiTransportError('configuration');
+  }
+
+  let baseUrl: string;
+  let timeoutMs: number;
+  let fetchFn: typeof globalThis.fetch;
+  let getAccessToken: (() => Promise<string | null>) | undefined;
+
+  try {
+    baseUrl = options.baseUrl;
+    if (typeof baseUrl !== 'string') {
+      throw new ApiTransportError('configuration');
+    }
+
+    const suppliedTimeout = options.timeoutMs;
+    timeoutMs = suppliedTimeout === undefined ? 10000 : suppliedTimeout;
+    if (
+      typeof timeoutMs !== 'number' ||
+      !Number.isInteger(timeoutMs) ||
+      timeoutMs < 100 ||
+      timeoutMs > 30000
+    ) {
+      throw new ApiTransportError('configuration');
+    }
+
+    const suppliedFetch = options.fetch;
+    fetchFn = suppliedFetch === undefined ? globalThis.fetch : suppliedFetch;
+    getAccessToken = options.getAccessToken;
+    if (typeof fetchFn !== 'function' || (getAccessToken !== undefined && typeof getAccessToken !== 'function')) {
+      throw new ApiTransportError('configuration');
+    }
+  } catch {
+    throw new ApiTransportError('configuration');
+  }
+
+  const pinnedOrigin = normalizeBackendOrigin(baseUrl);
 
   return {
     async request(path: string, requestOptions?: ApiRequestOptions): Promise<unknown> {
