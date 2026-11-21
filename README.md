@@ -42,9 +42,14 @@ Initial foundations are implemented and locally tested:
   detail retrieval, bounded neighborhood traversal, and qualitative learner
   state reads mounted under `/api/v1/graph`. Graph mutations/writes and learner
   state write endpoints are not mounted.
-- **Lesson-plan catalog**: Authenticated, owner-scoped listing at
-  `/api/v1/lesson-plans`, returning paginated summaries (`id`, `title`,
-  `target_concept_id`).
+- **Lesson-plan reads**: Authenticated, owner-scoped catalog listing at
+  `/api/v1/lesson-plans` (paginated summaries) and bounded induced subgraph
+  retrieval at `/api/v1/lesson-plans/{plan_id}/subgraph` (target concept first,
+  explicit plan members, induced directed edges, bounds `max_nodes` 1..500
+  default 100 and `max_edges` 1..2000 default 200, truncation tracking, and
+  indistinguishable 404 responses for absent or foreign plans). The endpoint
+  serves an induced graph of explicit members rather than an automatic
+  prerequisite traversal. The desktop does not display this subgraph yet.
 - **Frontend shell and graph workspace**: Minimal Tauri v2 / React desktop shell
   featuring Vim-style panel and target focus navigation, uniform hint jumps, and
   an accessible command palette styled with Computer Modern typography and the
