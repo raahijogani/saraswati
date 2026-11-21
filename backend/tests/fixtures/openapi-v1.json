@@ -317,6 +317,110 @@
         ],
         "title": "GraphTraversalResponse",
         "type": "object"
+      },
+      "LearnerDimensionResponse": {
+        "additionalProperties": false,
+        "description": "Qualitative assessment state for a single learning dimension.",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "state": {
+            "enum": [
+              "unknown",
+              "not_applicable",
+              "assessed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "description"
+        ],
+        "title": "LearnerDimensionResponse",
+        "type": "object"
+      },
+      "LearnerDimensionsResponse": {
+        "additionalProperties": false,
+        "description": "Five-dimensional qualitative assessment response model.",
+        "properties": {
+          "conceptual_intuition": {
+            "$ref": "#/components/schemas/LearnerDimensionResponse"
+          },
+          "formal_derivation": {
+            "$ref": "#/components/schemas/LearnerDimensionResponse"
+          },
+          "problem_solving": {
+            "$ref": "#/components/schemas/LearnerDimensionResponse"
+          },
+          "recognition": {
+            "$ref": "#/components/schemas/LearnerDimensionResponse"
+          },
+          "retention": {
+            "$ref": "#/components/schemas/LearnerDimensionResponse"
+          }
+        },
+        "required": [
+          "recognition",
+          "conceptual_intuition",
+          "formal_derivation",
+          "problem_solving",
+          "retention"
+        ],
+        "title": "LearnerDimensionsResponse",
+        "type": "object"
+      },
+      "LearnerErrorResponse": {
+        "additionalProperties": false,
+        "description": "Structured error response for learner qualitative read endpoint.",
+        "properties": {
+          "detail": {
+            "enum": [
+              "Invalid learner request",
+              "Authentication required",
+              "Learner concept not found",
+              "Learner state unavailable",
+              "Authentication unavailable"
+            ],
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "LearnerErrorResponse",
+        "type": "object"
+      },
+      "LearnerQualitativeResponse": {
+        "additionalProperties": false,
+        "description": "Standalone response schema for selected-concept qualitative learner evaluations.",
+        "properties": {
+          "concept_id": {
+            "format": "uuid",
+            "title": "Concept Id",
+            "type": "string"
+          },
+          "dimensions": {
+            "$ref": "#/components/schemas/LearnerDimensionsResponse"
+          }
+        },
+        "required": [
+          "concept_id",
+          "dimensions"
+        ],
+        "title": "LearnerQualitativeResponse",
+        "type": "object"
       }
     }
   },
@@ -1063,6 +1167,88 @@
           }
         },
         "summary": "Get Concept",
+        "tags": [
+          "graph"
+        ]
+      }
+    },
+    "/api/v1/graph/concepts/{concept_id}/learner": {
+      "get": {
+        "operationId": "get_learner_concept_api_v1_graph_concepts__concept_id__learner_get",
+        "parameters": [
+          {
+            "description": "Canonical 36-character lowercase hyphenated UUID concept identifier.",
+            "in": "path",
+            "name": "concept_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LearnerQualitativeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LearnerErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LearnerErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LearnerErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LearnerErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LearnerErrorResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "Get concept learner qualitative state",
         "tags": [
           "graph"
         ]

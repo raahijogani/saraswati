@@ -107,6 +107,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/graph/concepts/{concept_id}/learner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get concept learner qualitative state */
+        get: operations["get_learner_concept_api_v1_graph_concepts__concept_id__learner_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/graph/concepts/{concept_id}/neighborhood": {
         parameters: {
             query?: never;
@@ -316,6 +333,53 @@ export interface components {
             nodes: components["schemas"]["ConceptSummaryResponse"][];
             /** Truncated */
             truncated: boolean;
+        };
+        /**
+         * LearnerDimensionResponse
+         * @description Qualitative assessment state for a single learning dimension.
+         */
+        LearnerDimensionResponse: {
+            /** Description */
+            description: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "unknown" | "not_applicable" | "assessed";
+        };
+        /**
+         * LearnerDimensionsResponse
+         * @description Five-dimensional qualitative assessment response model.
+         */
+        LearnerDimensionsResponse: {
+            conceptual_intuition: components["schemas"]["LearnerDimensionResponse"];
+            formal_derivation: components["schemas"]["LearnerDimensionResponse"];
+            problem_solving: components["schemas"]["LearnerDimensionResponse"];
+            recognition: components["schemas"]["LearnerDimensionResponse"];
+            retention: components["schemas"]["LearnerDimensionResponse"];
+        };
+        /**
+         * LearnerErrorResponse
+         * @description Structured error response for learner qualitative read endpoint.
+         */
+        LearnerErrorResponse: {
+            /**
+             * Detail
+             * @enum {string}
+             */
+            detail: "Invalid learner request" | "Authentication required" | "Learner concept not found" | "Learner state unavailable" | "Authentication unavailable";
+        };
+        /**
+         * LearnerQualitativeResponse
+         * @description Standalone response schema for selected-concept qualitative learner evaluations.
+         */
+        LearnerQualitativeResponse: {
+            /**
+             * Concept Id
+             * Format: uuid
+             */
+            concept_id: string;
+            dimensions: components["schemas"]["LearnerDimensionsResponse"];
         };
     };
     responses: never;
@@ -971,6 +1035,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GraphErrorResponse"];
+                };
+            };
+        };
+    };
+    get_learner_concept_api_v1_graph_concepts__concept_id__learner_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical 36-character lowercase hyphenated UUID concept identifier. */
+                concept_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearnerQualitativeResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearnerErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearnerErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearnerErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearnerErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearnerErrorResponse"];
                 };
             };
         };
