@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { GraphApi, GraphConceptDetail, GraphConceptPage } from '../api/graph';
 import type { GraphNeighborhood, GraphNeighborhoodApi } from '../api/graphNeighborhood';
+import type { LearnerApi } from '../api/learner';
 import { ConceptGraphWorkspace } from './ConceptGraphWorkspace';
 
 vi.mock('./ConceptGraphCanvas', () => ({
@@ -150,5 +151,42 @@ describe('ConceptGraphWorkspace', () => {
     expect(choose(root.title)).toHaveAttribute('aria-pressed', 'false');
     expect(a.neighborhoodApi.getNeighborhood).toHaveBeenCalledTimes(1);
     expect(a.conceptApi.getConcept).toHaveBeenCalledTimes(pending === 'detail' ? 1 : 0);
+  });
+
+  it('passes through the learner adapter and performs no learner read before actual root choice', async () => {
+    const a = adapters();
+    const getQualitative = vi.fn<LearnerApi['getQualitative']>().mockImplementation(async (id) => ({
+      concept_id: id,
+      dimensions: {
+        recognition: { state: 'assessed', description: `Assessed understanding of ${id}` },
+        conceptual_intuition: { state: 'unknown', description: null },
+        formal_derivation: { state: 'not_applicable', description: null },
+        problem_solving: { state: 'unknown', description: null },
+        retention: { state: 'assessed', description: 'Formula retention confirmed' },
+      },
+    }));
+    const learnerApi = { getQualitative };
+
+    const { rerender } = render(
+      <ConceptGraphWorkspace {...a} learnerApi={learnerApi} currentConceptId={child.id} />,
+    );
+    await flush();
+
+    expect(catalog().getByRole('navigation', { name: 'Concept catalog pages' })).toBeVisible();
+    expect(getQualitative).not.toHaveBeenCalled();
+    expect(within(screen.getByRole('region', { name: 'Learner understanding' })).getByRole('status')).toHaveTextContent('No concept selected.');
+
+    const rootButton = choose(root.title);
+    await act(async () => {
+      fireEvent.click(rootButton);
+    });
+
+    expect(a.neighborhoodApi.getNeighborhood).toHaveBeenCalledWith(root.id, undefined, expect.any(AbortSignal));
+    expect(getQualitative).toHaveBeenCalledWith(root.id, expect.any(AbortSignal));
+    expect(within(screen.getByRole('region', { name: 'Learner understanding' })).getByText('Recognition')).toBeVisible();
+    expect(screen.getByText(`Assessed understanding of ${root.id}`)).toBeVisible();
+
+    rerender(<ConceptGraphWorkspace {...a} learnerApi={null} />);
+    expect(screen.queryByRole('region', { name: 'Learner understanding' })).not.toBeInTheDocument();
   });
 });
