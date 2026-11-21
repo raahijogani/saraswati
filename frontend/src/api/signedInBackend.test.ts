@@ -17,6 +17,15 @@ describe('createSignedInBackend', () => {
     items: [{ id: VALID_UUID, title: 'Plan 1', target_concept_id: VALID_UUID }],
     next_cursor: null,
   };
+  const PLAN_ID = '123e4567-e89b-12d3-a456-426614174001';
+  const SUBGRAPH_PATH = `/api/v1/lesson-plans/${PLAN_ID}/subgraph?max_nodes=50&max_edges=100`;
+  const SUBGRAPH_QUERY = { max_nodes: 50, max_edges: 100 };
+  const VALID_LESSON_PLAN_SUBGRAPH = {
+    plan: { id: PLAN_ID, title: 'Plan 1', target_concept_id: VALID_UUID },
+    nodes: [{ id: VALID_UUID, title: 'Concept 1' }],
+    edges: [],
+    truncated: false,
+  };
 
   let nowSpy: ReturnType<typeof vi.spyOn>;
 
@@ -51,6 +60,8 @@ describe('createSignedInBackend', () => {
         return Response.json({ concept_id: VALID_UUID, dimensions: dim });
       if ((url === `${origin}/api/v1/lesson-plans` || url === `${origin}/api/v1/lesson-plans?limit=50`) && method === 'GET')
         return Response.json(VALID_LESSON_PLAN_PAGE);
+      if (url === `${origin}${SUBGRAPH_PATH}` && method === 'GET')
+        return Response.json(VALID_LESSON_PLAN_SUBGRAPH);
       if (url === `${origin}/api/v1/auth/me` && method === 'GET')
         return Response.json({ user_id: VALID_UUID, username: VALID_USERNAME });
       if (url === `${origin}/api/v1/auth/logout` && method === 'POST') return new Response(null, { status: 204 });
@@ -96,7 +107,7 @@ describe('createSignedInBackend', () => {
     expect(new Headers(call[1]?.headers).get('authorization')).toBe(`Bearer ${VALID_TOKEN_A}`);
   });
 
-  it('traces all seven protected methods with exact URL, method, Authorization, and no body', async () => {
+  it('traces all eight protected methods with exact URL, method, Authorization, and no body', async () => {
     const mockFetch = createMockFetch();
     const backend = createSignedInBackend(VALID_ORIGIN_A, createValidSession(), { fetch: mockFetch });
     const signal = new AbortController().signal;
@@ -107,6 +118,7 @@ describe('createSignedInBackend', () => {
       [() => backend.neighborhoodApi.getNeighborhood(VALID_UUID), 'GET', `${VALID_ORIGIN_A}/api/v1/graph/concepts/${VALID_UUID}/neighborhood`],
       [() => backend.learnerApi.getQualitative(VALID_UUID), 'GET', `${VALID_ORIGIN_A}/api/v1/graph/concepts/${VALID_UUID}/learner`],
       [() => backend.lessonPlanApi.listLessonPlans({ limit: 50 }, signal), 'GET', `${VALID_ORIGIN_A}/api/v1/lesson-plans?limit=50`, VALID_LESSON_PLAN_PAGE],
+      [() => backend.lessonPlanSubgraphApi.getSubgraph(PLAN_ID, SUBGRAPH_QUERY, signal), 'GET', `${VALID_ORIGIN_A}${SUBGRAPH_PATH}`, VALID_LESSON_PLAN_SUBGRAPH],
       // Server logout does not clear the local token. The lifecycle caller does that separately.
       [() => backend.auth.logout(), 'POST', `${VALID_ORIGIN_A}/api/v1/auth/logout`],
       [() => backend.auth.me(), 'GET', `${VALID_ORIGIN_A}/api/v1/auth/me`],
@@ -145,12 +157,15 @@ describe('createSignedInBackend', () => {
     handleA.clearAccess();
     await expectUnauthorized(handleA.auth.me());
     await expectUnauthorized(handleA.lessonPlanApi.listLessonPlans());
+    await expectUnauthorized(handleA.lessonPlanSubgraphApi.getSubgraph(PLAN_ID));
     expect(mockFetchA).toHaveBeenCalledTimes(1);
     await handleB.auth.me();
     await handleB.lessonPlanApi.listLessonPlans();
-    expect(mockFetchB).toHaveBeenCalledTimes(3);
-    const callB3 = mockFetchB.mock.calls[2];
-    expect(callB3 && new Headers(callB3[1]?.headers).get('authorization')).toBe(`Bearer ${VALID_TOKEN_B}`);
+    await handleB.lessonPlanSubgraphApi.getSubgraph(PLAN_ID, SUBGRAPH_QUERY);
+    expect(mockFetchB).toHaveBeenCalledTimes(4);
+    const [subgraphUrl, subgraphInit] = mockFetchB.mock.calls[3];
+    expect(subgraphUrl).toBe(`${VALID_ORIGIN_B}${SUBGRAPH_PATH}`);
+    expect(new Headers(subgraphInit?.headers).get('authorization')).toBe(`Bearer ${VALID_TOKEN_B}`);
   });
 
   it('operates at expiry minus one, latches at expiry equality, and prevents clock rollback resurrection', async () => {
@@ -162,6 +177,7 @@ describe('createSignedInBackend', () => {
     expect(mockFetch).toHaveBeenCalledTimes(1);
 
     nowSpy.mockReturnValue(EXPIRES_AT_MS);
+    await expectUnauthorized(backend.lessonPlanSubgraphApi.getSubgraph(PLAN_ID));
     await expectUnauthorized(backend.auth.me());
     await expectUnauthorized(backend.lessonPlanApi.listLessonPlans());
     expect(mockFetch).toHaveBeenCalledTimes(1);
@@ -169,6 +185,7 @@ describe('createSignedInBackend', () => {
     nowSpy.mockReturnValue(EXPIRES_AT_MS - 10_000);
     await expectUnauthorized(backend.auth.me());
     await expectUnauthorized(backend.lessonPlanApi.listLessonPlans());
+    await expectUnauthorized(backend.lessonPlanSubgraphApi.getSubgraph(PLAN_ID));
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 
@@ -177,6 +194,7 @@ describe('createSignedInBackend', () => {
     nowSpy.mockReturnValue(EXPIRES_AT_MS);
     const backend = createSignedInBackend(VALID_ORIGIN_A, createValidSession(), { fetch: mockFetch });
     nowSpy.mockReturnValue(EXPIRES_AT_MS - 10_000);
+    await expectUnauthorized(backend.lessonPlanSubgraphApi.getSubgraph(PLAN_ID));
     await expectUnauthorized(backend.conceptApi.listConcepts());
     await expectUnauthorized(backend.lessonPlanApi.listLessonPlans());
     expect(mockFetch).not.toHaveBeenCalled();
