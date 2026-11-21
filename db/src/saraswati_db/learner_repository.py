@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Optional, Sequence
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
 
 from saraswati_db.models import (
@@ -28,6 +28,8 @@ __all__ = [
     "Evidence",
     "LearnerNotFoundError",
     "LearnerValidationError",
+    "LearnerDimensionSummary",
+    "LearnerQualitativeSummary",
 ]
 
 VALID_STATES = frozenset({"unknown", "not_applicable", "assessed"})
@@ -89,6 +91,21 @@ class LearnerSnapshot:
     notes: Optional[str]
     history: list[dict[str, Any]]
     updated_at: Optional[datetime]
+
+
+@dataclass(frozen=True, slots=True)
+class LearnerDimensionSummary:
+    """Frozen qualitative summary for a single learner dimension."""
+    dimension: str
+    state: str
+    description: Optional[str] = None
+
+
+@dataclass(frozen=True, slots=True)
+class LearnerQualitativeSummary:
+    """Frozen qualitative summary of all dimensions for an owned concept."""
+    concept_id: uuid.UUID
+    dimensions: tuple[LearnerDimensionSummary, ...]
 
 
 def _make_default_dimensions() -> dict[str, dict[str, Any]]:
@@ -540,6 +557,76 @@ class LearnerRepository:
             notes=state.notes,
             history=copy.deepcopy(norm_hist),
             updated_at=state.updated_at,
+        )
+
+    def get_qualitative_summary(self, concept_id: uuid.UUID) -> LearnerQualitativeSummary:
+        """Fetch owner-bound, non-mutating qualitative summary for a concept.
+
+        Projects only state and description, not evidence or history. The caller
+        must explicitly flush any pending changes that this read should see.
+        """
+        cid = self._coerce_uuid(concept_id)
+
+        cols = [Concept.id, LearnerState.id]
+        for dim in LEARNER_DIMENSIONS:
+            cols.append(LearnerState.dimensions[dim]["state"])
+            cols.append(LearnerState.dimensions[dim]["description"])
+
+        stmt = (
+            select(*cols)
+            .select_from(Concept)
+            .outerjoin(
+                LearnerState,
+                and_(
+                    LearnerState.concept_id == Concept.id,
+                    LearnerState.owner_id == Concept.owner_id,
+                ),
+            )
+            .where(
+                Concept.id == cid,
+                Concept.owner_id == self.owner_id,
+            )
+        )
+
+        row = self.session.execute(stmt.execution_options(autoflush=False)).one_or_none()
+        if row is None:
+            raise LearnerNotFoundError("Concept not found")
+
+        concept_uuid, state_uuid = row[0], row[1]
+
+        if state_uuid is None:
+            default_dims = tuple(
+                LearnerDimensionSummary(dimension=dim, state="unknown", description=None)
+                for dim in LEARNER_DIMENSIONS
+            )
+            return LearnerQualitativeSummary(concept_id=concept_uuid, dimensions=default_dims)
+
+        dim_summaries: list[LearnerDimensionSummary] = []
+        for idx, dim in enumerate(LEARNER_DIMENSIONS):
+            raw_state = row[2 + idx * 2]
+            raw_desc = row[2 + idx * 2 + 1]
+
+            if type(raw_state) is not str or raw_state not in VALID_STATES:
+                raise LearnerValidationError("Invalid stored qualitative summary")
+
+            if raw_desc is not None and type(raw_desc) is not str:
+                raise LearnerValidationError("Invalid stored qualitative summary")
+
+            if raw_state == "assessed":
+                if raw_desc is None or not raw_desc.strip():
+                    raise LearnerValidationError("Invalid stored qualitative summary")
+
+            dim_summaries.append(
+                LearnerDimensionSummary(
+                    dimension=dim,
+                    state=raw_state,
+                    description=raw_desc,
+                )
+            )
+
+        return LearnerQualitativeSummary(
+            concept_id=concept_uuid,
+            dimensions=tuple(dim_summaries),
         )
 
     def initialize(self, concept_id: uuid.UUID) -> LearnerSnapshot:
