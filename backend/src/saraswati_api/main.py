@@ -16,6 +16,7 @@ from saraswati_api.graph_routes import (
     create_graph_read_router,
 )
 from saraswati_api.learner_routes import create_learner_read_router
+from saraswati_api.lesson_plan_routes import create_lesson_plan_read_router
 
 DEFAULT_ALLOWED_ORIGINS: list[str] = ["http://localhost:5173"]
 
@@ -125,6 +126,12 @@ def create_app(
     )
     application.include_router(
         create_learner_read_router(
+            require_principal=application.state.auth_principal_dependency,
+            get_session_factory=get_session_factory,
+        )
+    )
+    application.include_router(
+        create_lesson_plan_read_router(
             require_principal=application.state.auth_principal_dependency,
             get_session_factory=get_session_factory,
         )

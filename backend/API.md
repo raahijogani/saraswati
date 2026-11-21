@@ -4,7 +4,7 @@ This document provides a concise contract reference for backend and client devel
 
 ## Implemented v1 contract
 
-The local backend implements a liveness health probe, versioned authentication endpoints mounted under `/api/v1/auth`, and owner-scoped knowledge graph read endpoints mounted under `/api/v1/graph`.
+The local backend implements a liveness health probe, versioned authentication endpoints mounted under `/api/v1/auth`, owner-scoped knowledge graph read endpoints mounted under `/api/v1/graph`, and an owner-scoped lesson-plan catalog read endpoint mounted under `/api/v1/lesson-plans`.
 
 | Method | Endpoint | Success Status | Auth Header | Description and Credentials |
 | --- | --- | --- | --- | --- |
@@ -18,6 +18,7 @@ The local backend implements a liveness health probe, versioned authentication e
 | `GET` | `/api/v1/graph/concepts/{concept_id}` | `200 OK` | `Bearer` only | Owner-scoped concept detail (`id`, `title`, `description`). |
 | `GET` | `/api/v1/graph/concepts/{concept_id}/neighborhood` | `200 OK` | `Bearer` only | Owner-scoped bounded directed graph traversal (`nodes`, `edges`, `truncated`). |
 | `GET` | `/api/v1/graph/concepts/{concept_id}/learner` | `200 OK` | `Bearer` only | Owner-scoped qualitative learner state across five dimensions (`concept_id`, `dimensions`). |
+| `GET` | `/api/v1/lesson-plans` | `200 OK` | `Bearer` only | Owner-scoped keyset-paginated lesson-plan catalog summaries (`id`, `title`, `target_concept_id`). |
 
 ### Knowledge graph reads
 
@@ -150,13 +151,47 @@ The implemented graph and learner request and authentication errors use `{"detai
 
 Tested contracts: [tests/test_graph_app.py](tests/test_graph_app.py), [tests/test_graph_routes.py](tests/test_graph_routes.py), [tests/test_learner_routes.py](tests/test_learner_routes.py), and [tests/test_graph_cursors.py](tests/test_graph_cursors.py).
 
+### Lesson plan catalog read
+
+The lesson-plan catalog endpoint requires a valid Bearer session and uses only its owner ID. Success and handler-generated error responses include `Cache-Control: no-store` and `Pragma: no-cache`; authentication errors use the same headers.
+
+#### Lesson Plan Catalog Listing (`GET /api/v1/lesson-plans`)
+
+Returns a keyset-paginated collection of lightweight lesson plan summaries owned by the authenticated caller.
+
+- **Query Parameters**:
+  - `limit` (default `100`): Bounded between `1` and `500`, formatted in canonical ASCII decimal without leading zeros.
+  - `cursor` (*string*, optional): Keyset boundary cursor from a prior page (`v1.` prefix followed by 22 base64url characters).
+- **Query Handling**: Permits strictly `limit` and `cursor`. Raw query string length must not exceed 256 bytes. Duplicate keys, unrecognized parameters (including caller-supplied `owner_id`), non-numeric or out-of-range limits, and malformed cursors return `400 Bad Request` with `{"detail": "Invalid lesson-plan request"}`.
+- **Cursor Semantics**: Cursors are caller-opaque strings encoding an ascending UUID keyset boundary (`after_id`). Cursors are owner-neutral and reversible positions, not authorization tokens, secrets, or signatures; cursor decoding verifies syntax only and provides no record existence guarantee or snapshot isolation. A cursor whose UUID is unknown or belongs to another user still acts only as an ordering boundary for the caller's owned items (`WHERE id > cursor_id AND owner_id = principal.user_id`), not as an identifier lookup or existence check. When no further pages exist, `next_cursor` is `null`.
+- **Response Shape (`200 OK`)**:
+  ```json
+  {
+    "items": [
+      {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "title": "Calculus Foundations",
+        "target_concept_id": "22222222-2222-4222-8222-222222222222"
+      }
+    ],
+    "next_cursor": "v1.ERERERERQRGBEREREREREQ"
+  }
+  ```
+  Lesson plan items are lightweight catalog summaries containing only `id`, `title`, and `target_concept_id`. Detailed curricula, step graphs, lesson plan mutations/writes, and generative lesson planning are not shipped or mounted.
+- **Error Responses**:
+  - **400 Bad Request** (`{"detail": "Invalid lesson-plan request"}`): Malformed query strings, raw query strings exceeding 256 bytes, unexpected or duplicate query keys, non-canonical decimals or bounds violations on `limit`, or malformed/invalid cursors.
+  - **401 Unauthorized** (`{"detail": "Authentication required"}`): Missing, invalid, or revoked session token; includes `WWW-Authenticate: Bearer`.
+  - **503 Service Unavailable** (`{"detail": "Lesson plans unavailable"}` or `{"detail": "Authentication unavailable"}`): Database disconnection or backend outage.
+
+Tested contracts: [tests/test_lesson_plan_app.py](tests/test_lesson_plan_app.py) and [tests/test_lesson_plan_routes.py](tests/test_lesson_plan_routes.py).
+
 ### Configuration and Schema Generation
 
 Application startup requires a valid `DATABASE_URL` and auth settings unless the corresponding runtime inputs are injected. Leaving the bootstrap secret unset disables initial account setup. A transient database outage does not stop the liveness probe; auth operations that need database access fail closed. Schema export calls `create_app(allowed_origins=[]).openapi()` without starting the application lifespan or connecting to a database.
 
 ### Architecture and Metadata Boundaries
 
-- **API and repository ownership**: Protected handlers derive caller identity from a validated Bearer session. The graph and learner repositories take an explicit `owner_id` and scope their queries to it. Mounted graph and learner read handlers supply that owner from `principal.user_id`. Future domain endpoints must likewise supply that owner from the authenticated principal, never from the request body or query.
+- **API and repository ownership**: Protected handlers derive caller identity from a validated Bearer session. The graph and learner repositories take an explicit `owner_id` and scope their queries to it. The lesson-plan catalog uses the graph repository. Mounted graph, learner, and lesson-plan read handlers supply that owner from `principal.user_id`. Future domain endpoints must likewise supply that owner from the authenticated principal, never from the request body or query.
 - **OpenAPI Security Metadata**: Bearer token extraction and session authentication are enforced programmatically by HTTP route handlers and FastAPI dependencies (`parse_bearer_token`, `build_auth_dependency`). Bearer authentication is not declared as a `securitySchemes` component in checked OpenAPI schema metadata.
 
 ### Auth Error Responses
@@ -220,7 +255,7 @@ Unimplemented endpoints will follow these shared design conventions (this sectio
 - **Bounded Inputs and Outputs**: Request payloads and response models enforce strict typing, size bounds, and forbidden extra fields, preventing internal ORM leakage.
 - **Stable Public Error Details**: Errors return constant `{"detail": "..."}` messages without echoing internal server exceptions or unsanitized caller inputs.
 - **Session-Derived Ownership**: Endpoints determine entity ownership strictly from the authenticated Bearer session, never from user-supplied query or body parameters.
-- **Compact Lists vs. Detailed Entities**: Following the separation established by the graph read endpoints, future collection endpoints (e.g., lesson plans, sources, learner records) return lightweight summaries (`id`, `title` or status). Heavy entity descriptions and learner state blobs require dedicated detail lookups.
+- **Compact Lists vs. Detailed Entities**: Following the separation established by the graph read and lesson-plan catalog endpoints, future collection endpoints (e.g., sources, learner records) return lightweight summaries (`id`, `title` or status). Heavy entity descriptions, lesson plan structures, and learner state blobs require dedicated detail lookups.
 - **Keyset Pagination for Future Collections**: Future collection endpoints will continue using bounded limits and caller-opaque ascending keyset cursors formatted as `{"items": [...], "next_cursor": ...}`, where `next_cursor: null` indicates page exhaustion.
 - **Asynchronous Operations**: Slow agent reasoning and lesson-plan generation operations return a server-issued opaque `job_id`.
 - **Progress Envelope**: Progress updates use a typed envelope identifying the `job_id` and event kind with a kind-specific payload. Transport protocol, route paths, status enum variants, and replay semantics remain deferred.
