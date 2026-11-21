@@ -39,9 +39,9 @@ Initial foundations are implemented and locally tested:
   `/api/v1/auth`, with Argon2id passwords, revocable opaque sessions, and shared
   PostgreSQL rate limits. These routes are not yet connected to the desktop UI.
 - **Knowledge graph read slice**: Authenticated, owner-scoped concept listing,
-  detail retrieval, and bounded neighborhood traversal mounted under
-  `/api/v1/graph`. Graph mutations/writes and dedicated learner HTTP routes are not
-  mounted.
+  detail retrieval, bounded neighborhood traversal, and qualitative learner
+  state reads mounted under `/api/v1/graph`. Graph mutations/writes and learner
+  state write endpoints are not mounted.
 - **Frontend shell and graph workspace**: Minimal Tauri v2 / React desktop shell
   featuring Vim-style panel and target focus navigation, uniform hint jumps, and
   an accessible command palette styled with Computer Modern typography and the
@@ -52,9 +52,9 @@ Initial foundations are implemented and locally tested:
 These foundations provide structural scaffolding rather than a working learning
 application:
 - Desktop account and keyring integration, frontend-to-backend UI connectivity,
-  graph write/mutation endpoints, dedicated learner HTTP routes, lesson planning
-  and lesson-subgraph generation, teaching loops, document uploads, and online
-  search remain unfinished.
+  graph write/mutation endpoints, learner state write endpoints and learner UI
+  integration, lesson planning and lesson-subgraph generation, teaching loops,
+  document uploads, and online search remain unfinished.
 - The main desktop `App` shell displays static placeholders (including a placeholder
   graph canvas and a read-only request input) rather than the standalone graph
   workspace or an active curriculum.

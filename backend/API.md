@@ -17,10 +17,11 @@ The local backend implements a liveness health probe, versioned authentication e
 | `GET` | `/api/v1/graph/concepts` | `200 OK` | `Bearer` only | Owner-scoped keyset-paginated concept summaries (`id`, `title`). |
 | `GET` | `/api/v1/graph/concepts/{concept_id}` | `200 OK` | `Bearer` only | Owner-scoped concept detail (`id`, `title`, `description`). |
 | `GET` | `/api/v1/graph/concepts/{concept_id}/neighborhood` | `200 OK` | `Bearer` only | Owner-scoped bounded directed graph traversal (`nodes`, `edges`, `truncated`). |
+| `GET` | `/api/v1/graph/concepts/{concept_id}/learner` | `200 OK` | `Bearer` only | Owner-scoped qualitative learner state across five dimensions (`concept_id`, `dimensions`). |
 
 ### Knowledge graph reads
 
-All three reads require a valid Bearer session and use only its owner ID. Success
+All four reads require a valid Bearer session and use only its owner ID. Success
 and handler-generated errors include `Cache-Control: no-store` and
 `Pragma: no-cache`; authentication errors use the same headers.
 
@@ -101,21 +102,53 @@ Performs a cycle-safe, bounded directed traversal starting from a specified conc
   }
   ```
 
-The separate qualitative learner read is not yet mounted. The five stored
-learner dimensions are `recognition`, `conceptual_intuition`,
-`formal_derivation`, `problem_solving`, and `retention`; none are fields on the
-graph reads.
+#### Concept Qualitative Learner State (`GET /api/v1/graph/concepts/{concept_id}/learner`)
 
-#### Graph Error Responses
+Retrieves the qualitative learner state for a concept owned by the authenticated caller across the five dimensions: `recognition`, `conceptual_intuition`, `formal_derivation`, `problem_solving`, and `retention`.
 
-The implemented graph request and authentication errors use `{"detail": "..."}`:
+- **Path Parameter**: `concept_id` (canonical 36-character lowercase hyphenated UUID; malformed UUIDs return `400 Bad Request` with `{"detail": "Invalid learner request"}`).
+- **Query Handling**: Rejects any query string; any query parameters return `400 Bad Request` with `{"detail": "Invalid learner request"}`.
+- **Ownership and Cache Policy**: Requires a valid Bearer session and uses only its owner ID. Success and error responses include `Cache-Control: no-store` and `Pragma: no-cache`.
+- **Response Shape (`200 OK`)**:
+  ```json
+  {
+    "concept_id": "11111111-1111-4111-8111-111111111111",
+    "dimensions": {
+      "recognition": {
+        "state": "assessed",
+        "description": "Understands limits via delta-epsilon reasoning."
+      },
+      "conceptual_intuition": {
+        "state": "not_applicable",
+        "description": null
+      },
+      "formal_derivation": {
+        "state": "unknown",
+        "description": null
+      },
+      "problem_solving": {
+        "state": "unknown",
+        "description": null
+      },
+      "retention": {
+        "state": "unknown",
+        "description": null
+      }
+    }
+  }
+  ```
+  Uninitialized concepts return all five dimensions in state `"unknown"` with `null` descriptions. Learner history, evidence, notes, and numeric confidence or uncertainty scores are omitted.
 
-- **400 Bad Request** (`{"detail": "Invalid graph request"}`): Malformed path UUIDs, raw query strings exceeding 256 bytes, unexpected or duplicate query keys, out-of-range numerical bounds, or malformed/invalid cursors.
+#### Graph and Learner Error Responses
+
+The implemented graph and learner request and authentication errors use `{"detail": "..."}`:
+
+- **400 Bad Request** (`{"detail": "Invalid graph request"}` or `{"detail": "Invalid learner request"}`): Malformed path UUIDs, raw query strings exceeding 256 bytes (graph) or any query string (learner), unexpected or duplicate query keys, out-of-range numerical bounds, or malformed/invalid cursors.
 - **401 Unauthorized** (`{"detail": "Authentication required"}`): Missing, invalid, or revoked session token; includes `WWW-Authenticate: Bearer`.
-- **404 Not Found** (`{"detail": "Graph concept not found"}`): Requested concept ID does not exist or is owned by another user. Absent and foreign concepts return identical 404 responses to prevent cross-account concept enumeration.
-- **503 Service Unavailable** (`{"detail": "Graph unavailable"}` or `{"detail": "Authentication unavailable"}`): Database disconnection or transient backend outage.
+- **404 Not Found** (`{"detail": "Graph concept not found"}` or `{"detail": "Learner concept not found"}`): Requested concept ID does not exist or is owned by another user. Absent and foreign concepts return identical 404 responses to prevent cross-account concept enumeration.
+- **503 Service Unavailable** (`{"detail": "Graph unavailable"}`, `{"detail": "Learner state unavailable"}`, or `{"detail": "Authentication unavailable"}`): Database disconnection or transient backend outage.
 
-Tested contracts: [tests/test_graph_app.py](tests/test_graph_app.py), [tests/test_graph_routes.py](tests/test_graph_routes.py), and [tests/test_graph_cursors.py](tests/test_graph_cursors.py).
+Tested contracts: [tests/test_graph_app.py](tests/test_graph_app.py), [tests/test_graph_routes.py](tests/test_graph_routes.py), [tests/test_learner_routes.py](tests/test_learner_routes.py), and [tests/test_graph_cursors.py](tests/test_graph_cursors.py).
 
 ### Configuration and Schema Generation
 
@@ -123,7 +156,7 @@ Application startup requires a valid `DATABASE_URL` and auth settings unless the
 
 ### Architecture and Metadata Boundaries
 
-- **API and repository ownership**: Protected handlers derive caller identity from a validated Bearer session. The graph and learner repositories take an explicit `owner_id` and scope their queries to it. Mounted graph read handlers supply that owner from `principal.user_id`. Future domain endpoints must likewise supply that owner from the authenticated principal, never from the request body or query.
+- **API and repository ownership**: Protected handlers derive caller identity from a validated Bearer session. The graph and learner repositories take an explicit `owner_id` and scope their queries to it. Mounted graph and learner read handlers supply that owner from `principal.user_id`. Future domain endpoints must likewise supply that owner from the authenticated principal, never from the request body or query.
 - **OpenAPI Security Metadata**: Bearer token extraction and session authentication are enforced programmatically by HTTP route handlers and FastAPI dependencies (`parse_bearer_token`, `build_auth_dependency`). Bearer authentication is not declared as a `securitySchemes` component in checked OpenAPI schema metadata.
 
 ### Auth Error Responses
