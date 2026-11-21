@@ -142,6 +142,105 @@
         ],
         "title": "AuthSessionResponse",
         "type": "object"
+      },
+      "ConceptDetailResponse": {
+        "additionalProperties": false,
+        "description": "Detailed concept projection response model including description.",
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "description"
+        ],
+        "title": "ConceptDetailResponse",
+        "type": "object"
+      },
+      "ConceptPageResponse": {
+        "additionalProperties": false,
+        "description": "Paginated collection of lightweight concept summaries.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConceptSummaryResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "ConceptPageResponse",
+        "type": "object"
+      },
+      "ConceptSummaryResponse": {
+        "additionalProperties": false,
+        "description": "Lightweight graph-node projection response model.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "ConceptSummaryResponse",
+        "type": "object"
+      },
+      "GraphErrorResponse": {
+        "additionalProperties": false,
+        "description": "Structured error response for graph read endpoints.",
+        "properties": {
+          "detail": {
+            "enum": [
+              "Invalid graph request",
+              "Authentication required",
+              "Graph concept not found",
+              "Graph unavailable",
+              "Authentication unavailable"
+            ],
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "GraphErrorResponse",
+        "type": "object"
       }
     }
   },
@@ -714,6 +813,182 @@
         "summary": "Me",
         "tags": [
           "authentication"
+        ]
+      }
+    },
+    "/api/v1/graph/concepts": {
+      "get": {
+        "operationId": "list_concepts_api_v1_graph_concepts_get",
+        "parameters": [
+          {
+            "description": "Maximum number of concept summaries to return.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque pagination cursor from a previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConceptPageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphErrorResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "List Concepts",
+        "tags": [
+          "graph"
+        ]
+      }
+    },
+    "/api/v1/graph/concepts/{concept_id}": {
+      "get": {
+        "operationId": "get_concept_api_v1_graph_concepts__concept_id__get",
+        "parameters": [
+          {
+            "description": "Canonical 36-character lowercase hyphenated UUID concept identifier.",
+            "in": "path",
+            "name": "concept_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConceptDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphErrorResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "Get Concept",
+        "tags": [
+          "graph"
         ]
       }
     },

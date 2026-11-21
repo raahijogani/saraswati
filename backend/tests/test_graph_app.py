@@ -1,0 +1,301 @@
+"""Integration tests for mounted graph concept routes in Saraswati application."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Final
+import uuid
+from uuid import UUID
+
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+import pytest
+from sqlalchemy import text
+from sqlalchemy.orm import Session, sessionmaker
+
+from saraswati_api.auth.config import AuthSettings
+from saraswati_api.auth.database import create_auth_engine, create_auth_session_factory
+from saraswati_api.auth.security import generate_session_token, hash_password, session_token_digest
+from saraswati_api.main import create_app
+from saraswati_db.auth_models import (
+    AuthBootstrapState,
+    AuthCredential,
+    AuthSession,
+)
+from saraswati_db.auth_rate_models import AuthRateLimitBucket
+from saraswati_db.auth_repository import AuthRepository
+from saraswati_db.graph_repository import GraphRepository
+from saraswati_db.models import Base, Concept, User
+
+BOOTSTRAP_TOKEN: Final[str] = "B" * 43
+TEST_PASSWORD: Final[str] = "IntegrationTestPassword!42"
+
+TABLES = [
+    User.__table__,
+    Concept.__table__,
+    AuthCredential.__table__,
+    AuthSession.__table__,
+    AuthBootstrapState.__table__,
+    AuthRateLimitBucket.__table__,
+]
+
+
+@pytest.fixture
+def auth_graph_db_fixture():
+    """Independent private PostgreSQL schema fixture for mounted graph routes."""
+    engine = create_auth_engine()
+    schema = "test_graph_app_" + uuid.uuid4().hex
+    schema_created = False
+    try:
+        with engine.begin() as connection:
+            connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+        schema_created = True
+        scoped = engine.execution_options(schema_translate_map={None: schema})
+        Base.metadata.create_all(scoped, tables=TABLES)
+        factory = create_auth_session_factory(scoped)
+        with factory.begin() as session:
+            session.add(AuthBootstrapState(id=1, completed_at=None))
+        yield factory
+    finally:
+        try:
+            if schema_created:
+                with engine.begin() as connection:
+                    connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        finally:
+            engine.dispose()
+
+
+def test_graph_routes_present_before_lifespan_and_openapi_schema_export() -> None:
+    """Graph routes are mounted before lifespan and exportable without DB connection."""
+    app = create_app()
+    assert app.state.auth_runtime is None
+    assert callable(app.state.auth_principal_dependency)
+
+    # Schema export succeeds completely offline without database connection
+    schema = app.openapi()
+    paths = schema.get("paths", {})
+    assert "/api/v1/graph/concepts" in paths
+    assert "/api/v1/graph/concepts/{concept_id}" in paths
+
+    # Verify advertised error/content structures and parameters for list endpoint
+    list_op = paths["/api/v1/graph/concepts"]["get"]
+    assert "200" in list_op["responses"]
+    assert "400" in list_op["responses"]
+    assert "401" in list_op["responses"]
+    assert "404" in list_op["responses"]
+    assert "503" in list_op["responses"]
+    param_names = [p["name"] for p in list_op.get("parameters", [])]
+    assert "limit" in param_names
+    assert "cursor" in param_names
+
+    # Verify advertised error/content structures and parameters for detail endpoint
+    detail_op = paths["/api/v1/graph/concepts/{concept_id}"]["get"]
+    assert "200" in detail_op["responses"]
+    assert "400" in detail_op["responses"]
+    assert "401" in detail_op["responses"]
+    assert "404" in detail_op["responses"]
+    assert "503" in detail_op["responses"]
+    path_param_names = [p["name"] for p in detail_op.get("parameters", [])]
+    assert "concept_id" in path_param_names
+
+    # Verify component schemas defined by router
+    schemas = schema.get("components", {}).get("schemas", {})
+    assert "ConceptPageResponse" in schemas
+    assert "ConceptSummaryResponse" in schemas
+    assert "ConceptDetailResponse" in schemas
+    assert "GraphErrorResponse" in schemas
+
+    # Call routes before entering lifespan
+    client = TestClient(app, client=("127.0.0.1", 50000))
+
+    # Unauthenticated call rejected with 401 and WWW-Authenticate: Bearer
+    unauth_resp = client.get("/api/v1/graph/concepts")
+    assert unauth_resp.status_code == 401
+    assert unauth_resp.headers["www-authenticate"] == "Bearer"
+    assert unauth_resp.headers["cache-control"] == "no-store"
+    assert unauth_resp.headers["pragma"] == "no-cache"
+    assert unauth_resp.json() == {"detail": "Authentication required"}
+
+    # Authenticated call before lifespan fails with 503 unavailable because runtime is None
+    pre_lifespan_token = "T" * 43
+    auth_resp = client.get(
+        "/api/v1/graph/concepts",
+        headers={"Authorization": f"Bearer {pre_lifespan_token}"},
+    )
+    assert auth_resp.status_code == 503
+    assert auth_resp.headers["cache-control"] == "no-store"
+    assert auth_resp.headers["pragma"] == "no-cache"
+    assert auth_resp.headers["retry-after"] == "1"
+    assert auth_resp.json() == {"detail": "Authentication unavailable"}
+    assert app.state.auth_runtime is None
+
+
+def test_mounted_graph_app_e2e_lifecycle(
+    auth_graph_db_fixture: sessionmaker[Session],
+) -> None:
+    """Mounted graph app tests unauthenticated, bootstrap, seed, isolation, detail, 404, revocation."""
+    settings = AuthSettings(bootstrap_token=SecretStr(BOOTSTRAP_TOKEN))
+    app = create_app(
+        auth_session_factory=auth_graph_db_fixture,
+        auth_settings=settings,
+    )
+
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        # 1. Unauthenticated requests on both endpoints return 401 with no-store
+        absent_id = uuid.uuid4()
+        unauth_list = client.get("/api/v1/graph/concepts")
+        assert unauth_list.status_code == 401
+        assert unauth_list.headers["cache-control"] == "no-store"
+        assert unauth_list.headers["pragma"] == "no-cache"
+        assert unauth_list.headers["www-authenticate"] == "Bearer"
+        assert unauth_list.json() == {"detail": "Authentication required"}
+
+        unauth_detail = client.get(f"/api/v1/graph/concepts/{absent_id}")
+        assert unauth_detail.status_code == 401
+        assert unauth_detail.headers["cache-control"] == "no-store"
+        assert unauth_detail.headers["pragma"] == "no-cache"
+        assert unauth_detail.headers["www-authenticate"] == "Bearer"
+        assert unauth_detail.json() == {"detail": "Authentication required"}
+
+        # 2. Bootstrap User 1 (authenticated bootstrap principal)
+        boot_resp = client.post(
+            "/api/v1/auth/bootstrap",
+            json={
+                "username": "learner1",
+                "password": TEST_PASSWORD,
+                "bootstrap_token": BOOTSTRAP_TOKEN,
+            },
+        )
+        assert boot_resp.status_code == 201
+        user1_id = UUID(boot_resp.json()["user"]["user_id"])
+        token1 = boot_resp.json()["access_token"]
+        auth1_headers = {"Authorization": f"Bearer {token1}"}
+
+        # 3. Directly seed User 2 and session (authenticated seeded principal)
+        token2 = generate_session_token()
+        user2_id = uuid.uuid4()
+        with auth_graph_db_fixture.begin() as session:
+            user2_orm = User(id=user2_id)
+            session.add(user2_orm)
+            cred2 = AuthCredential(
+                user_id=user2_id,
+                username="learner2",
+                password_hash=hash_password(TEST_PASSWORD),
+            )
+            session.add(cred2)
+            session.flush()
+            auth_repo = AuthRepository(session)
+            auth_repo.create_session(
+                user_id=user2_id,
+                token_digest=session_token_digest(token2),
+                expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
+            )
+        auth2_headers = {"Authorization": f"Bearer {token2}"}
+
+        # 4. Seed concepts for User 1 (2 concepts) and User 2 (1 concept)
+        with auth_graph_db_fixture.begin() as session:
+            repo1 = GraphRepository(session, owner_id=user1_id)
+            u1_c1 = repo1.create_concept(
+                title="User 1 Concept Alpha",
+                description="Alpha description",
+            )
+            u1_c2 = repo1.create_concept(
+                title="User 1 Concept Beta",
+                description="Beta description",
+            )
+            repo2 = GraphRepository(session, owner_id=user2_id)
+            u2_c1 = repo2.create_concept(
+                title="User 2 Concept Foreign",
+                description="Foreign description",
+            )
+
+        u1_c1_id = u1_c1.id
+        u1_c2_id = u1_c2.id
+        u2_c1_id = u2_c1.id
+
+        # 5. Owner-only compact list for User 1
+        list_resp1 = client.get("/api/v1/graph/concepts", headers=auth1_headers)
+        assert list_resp1.status_code == 200
+        assert list_resp1.headers["cache-control"] == "no-store"
+        assert list_resp1.headers["pragma"] == "no-cache"
+        data1 = list_resp1.json()
+        returned_ids1 = [item["id"] for item in data1["items"]]
+        assert len(returned_ids1) == 2
+        assert str(u1_c1_id) in returned_ids1
+        assert str(u1_c2_id) in returned_ids1
+        assert str(u2_c1_id) not in returned_ids1  # Foreign concept excluded
+
+        # Verify compact summary shapes (id and title only)
+        for item in data1["items"]:
+            assert set(item.keys()) == {"id", "title"}
+
+        # Owner-only compact list for User 2 (seeded session)
+        list_resp2 = client.get("/api/v1/graph/concepts", headers=auth2_headers)
+        assert list_resp2.status_code == 200
+        assert list_resp2.headers["cache-control"] == "no-store"
+        assert list_resp2.headers["pragma"] == "no-cache"
+        data2 = list_resp2.json()
+        returned_ids2 = [item["id"] for item in data2["items"]]
+        assert len(returned_ids2) == 1
+        assert str(u2_c1_id) in returned_ids2
+        assert str(u1_c1_id) not in returned_ids2
+
+        # 6. Concept detail retrieval
+        detail_resp = client.get(
+            f"/api/v1/graph/concepts/{u1_c1_id}",
+            headers=auth1_headers,
+        )
+        assert detail_resp.status_code == 200
+        assert detail_resp.headers["cache-control"] == "no-store"
+        assert detail_resp.headers["pragma"] == "no-cache"
+        detail_data = detail_resp.json()
+        assert detail_data["id"] == str(u1_c1_id)
+        assert detail_data["title"] == "User 1 Concept Alpha"
+        assert detail_data["description"] == "Alpha description"
+
+        # 7. Foreign vs absent concept: indistinguishable 404 with no-store
+        foreign_resp = client.get(
+            f"/api/v1/graph/concepts/{u2_c1_id}",
+            headers=auth1_headers,
+        )
+        assert foreign_resp.status_code == 404
+        assert foreign_resp.headers["cache-control"] == "no-store"
+        assert foreign_resp.headers["pragma"] == "no-cache"
+        assert foreign_resp.json() == {"detail": "Graph concept not found"}
+
+        absent_resp = client.get(
+            f"/api/v1/graph/concepts/{absent_id}",
+            headers=auth1_headers,
+        )
+        assert absent_resp.status_code == 404
+        assert absent_resp.headers["cache-control"] == "no-store"
+        assert absent_resp.headers["pragma"] == "no-cache"
+        assert absent_resp.json() == {"detail": "Graph concept not found"}
+
+        # Responses must be completely identical
+        assert foreign_resp.status_code == absent_resp.status_code
+        assert foreign_resp.json() == absent_resp.json()
+        assert foreign_resp.headers["cache-control"] == absent_resp.headers["cache-control"]
+        assert foreign_resp.headers["pragma"] == absent_resp.headers["pragma"]
+
+        # 8. Revocation then graph 401
+        logout_resp = client.post("/api/v1/auth/logout", headers=auth1_headers)
+        assert logout_resp.status_code == 204
+        assert logout_resp.headers["cache-control"] == "no-store"
+
+        revoked_list = client.get("/api/v1/graph/concepts", headers=auth1_headers)
+        assert revoked_list.status_code == 401
+        assert revoked_list.headers["cache-control"] == "no-store"
+        assert revoked_list.headers["pragma"] == "no-cache"
+        assert revoked_list.headers["www-authenticate"] == "Bearer"
+        assert revoked_list.json() == {"detail": "Authentication required"}
+
+        revoked_detail = client.get(
+            f"/api/v1/graph/concepts/{u1_c1_id}",
+            headers=auth1_headers,
+        )
+        assert revoked_detail.status_code == 401
+        assert revoked_detail.headers["cache-control"] == "no-store"
+        assert revoked_detail.headers["pragma"] == "no-cache"
+        assert revoked_detail.headers["www-authenticate"] == "Bearer"
+        assert revoked_detail.json() == {"detail": "Authentication required"}
