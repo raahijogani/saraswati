@@ -43,6 +43,7 @@ When working directly inside `frontend/`, the following verified individual comm
 
 ```bash
 npm ci                                                    # Clean dependency install
+npm run dev                                               # Start Vite local development server
 npm test                                                  # Run Vitest test suite
 npm run build                                             # Drift check, TypeScript check, and Vite production build
 npm run api:check                                         # Verify generated TypeScript matches OpenAPI fixture
@@ -101,9 +102,13 @@ The desktop shell implements a minimal, Vim-inspired keyboard navigation model:
 
 ## Scaffold Scope and Placeholders
 
-The desktop shell is an initial user interface foundation, not a connected learning application:
+The standalone `ConceptGraphWorkspace` accepts graph API adapters and provides a
+paginated concept catalog, detail pane, and bounded neighborhood view. The
+Cytoscape canvas is noninteractive; native buttons in the outline let users
+select a concept. The top-level `App` still displays placeholders: it does not
+mount this workspace or connect to backend session state.
 
 - **Command palette actions**: The palette currently supports navigation focus shortcuts (`Focus Lesson Plans Panel`, `Focus Knowledge Graph Panel`, and `Focus Lesson Plan Request Input`). Domain actions (`Create Request`, `Select Lesson Plan`, and `Current Lesson`) are listed but explicitly disabled pending backend API integration.
 - **Placeholder views**: The lesson plans list and knowledge graph canvas display empty placeholder states. The lesson plan request input is read-only, and the document upload input is disabled.
 - **No mock learning state**: The shell does not generate synthetic graph nodes, mock progress metrics, or fake success states, and makes no false claims about pending background loading spinners.
-- **Source verification**: Keyboard navigation, hints, and palette behavior have local DOM test coverage in `src/keyboard/`, `src/commands/`, and `src/App.test.tsx`; this is not a native desktop GUI test.
+- **Source verification**: Keyboard navigation, hints, palette behavior, and the standalone graph workspace components have local DOM test coverage in `src/keyboard/`, `src/commands/`, `src/graph/`, and `src/App.test.tsx`; this verifies DOM behavior under Vitest/jsdom, not native desktop GUI execution.

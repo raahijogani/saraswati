@@ -4,7 +4,7 @@ This document provides a concise contract reference for backend and client devel
 
 ## Implemented v1 contract
 
-The local backend implements a liveness health probe and versioned authentication endpoints mounted under `/api/v1/auth`.
+The local backend implements a liveness health probe, versioned authentication endpoints mounted under `/api/v1/auth`, and owner-scoped knowledge graph read endpoints mounted under `/api/v1/graph`.
 
 | Method | Endpoint | Success Status | Auth Header | Description and Credentials |
 | --- | --- | --- | --- | --- |
@@ -14,6 +14,108 @@ The local backend implements a liveness health probe and versioned authenticatio
 | `POST` | `/api/v1/auth/login` | `200 OK` | None | Authenticates username and password; returns fresh session. |
 | `GET` | `/api/v1/auth/me` | `200 OK` | `Bearer` only | Returns current authenticated principal (`user_id`, `username`). |
 | `POST` | `/api/v1/auth/logout` | `204 No Content` | `Bearer` only | Revokes current session token; idempotent; empty body. |
+| `GET` | `/api/v1/graph/concepts` | `200 OK` | `Bearer` only | Owner-scoped keyset-paginated concept summaries (`id`, `title`). |
+| `GET` | `/api/v1/graph/concepts/{concept_id}` | `200 OK` | `Bearer` only | Owner-scoped concept detail (`id`, `title`, `description`). |
+| `GET` | `/api/v1/graph/concepts/{concept_id}/neighborhood` | `200 OK` | `Bearer` only | Owner-scoped bounded directed graph traversal (`nodes`, `edges`, `truncated`). |
+
+### Knowledge graph reads
+
+All three reads require a valid Bearer session and use only its owner ID. Success
+and handler-generated errors include `Cache-Control: no-store` and
+`Pragma: no-cache`; authentication errors use the same headers.
+
+#### Concept Listing (`GET /api/v1/graph/concepts`)
+
+Returns a keyset-paginated collection of lightweight concept summaries owned by the authenticated caller.
+
+- **Query Parameters**:
+  - `limit` (default `100`): `1`–`500`, in ASCII decimal without leading zeros.
+  - `cursor` (*string*, optional): Keyset boundary cursor from a prior page (`v1.` prefix followed by 22 base64url characters).
+- **Query Handling**: Permits only `limit` and `cursor`. Raw query string length must not exceed 256 bytes. Duplicate keys, unknown parameters, non-numeric or out-of-range limits, and malformed cursors return `400 Bad Request` with `{"detail": "Invalid graph request"}`.
+- **Cursor Semantics**: Cursors are caller-opaque strings encoding an ascending UUID keyset boundary (`after_id`). They are reversible positions, not authorization tokens, secrets, or signatures; cursor decoding verifies syntax only and provides no authentication, record existence guarantee, or snapshot isolation across concurrent updates. When no further pages exist, `next_cursor` is `null`.
+- **Response Shape (`200 OK`)**:
+  ```json
+  {
+    "items": [
+      {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "title": "Calculus"
+      }
+    ],
+    "next_cursor": "v1.ERERERERQRGBEREREREREQ"
+  }
+  ```
+  Concept items are lightweight summaries containing only `id` and `title`. Descriptions and learner state tracking are omitted.
+
+#### Concept Detail (`GET /api/v1/graph/concepts/{concept_id}`)
+
+Retrieves detailed information for a single concept owned by the authenticated caller.
+
+- **Path Parameter**: `concept_id` (canonical 36-character lowercase hyphenated UUID; malformed UUIDs return `400 Bad Request`).
+- **Query Handling**: Rejects any query string; any query parameters return `400 Bad Request` with `{"detail": "Invalid graph request"}`.
+- **Response Shape (`200 OK`)**:
+  ```json
+  {
+    "id": "11111111-1111-4111-8111-111111111111",
+    "title": "Calculus",
+    "description": "Qualitative description of the concept."
+  }
+  ```
+  Learner state and history are omitted.
+
+#### Concept Neighborhood (`GET /api/v1/graph/concepts/{concept_id}/neighborhood`)
+
+Performs a cycle-safe, bounded directed traversal starting from a specified concept within the caller's knowledge graph.
+
+- **Path Parameter**: `concept_id` (canonical 36-character lowercase hyphenated UUID).
+- **Query Parameters**:
+  - `direction` (*string*, optional, default `"predecessors"`): Traversal direction (`"predecessors"` for incoming edges or `"successors"` for outgoing edges).
+  - `edge_types` (*string*, optional, default `"prerequisite_of"`): Comma-separated list of 1 to 6 unique edge types (`prerequisite_of`, `implies`, `derived_from`, `generalizes`, `analogous_to`, `applied_in`).
+  - `max_depth` (*integer*, optional, default `3`): Maximum traversal depth from start concept, bounded from `0` to `20`.
+  - `max_nodes` (*integer*, optional, default `100`): Maximum unique nodes to return, bounded from `1` to `500`.
+  - `max_edges` (*integer*, optional, default `1000`): Maximum edges to return, bounded from `1` to `2000`.
+- **Query Handling**: Permits only the five parameters above with a raw query string length <= 256 bytes. Duplicate keys, unrecognized parameters, out-of-range bounds, or invalid edge types return `400 Bad Request` with `{"detail": "Invalid graph request"}`.
+- **Traversal Behavior**: Traversal is cycle-safe. `truncated` is `true` when the bounds exclude nodes or edges that would otherwise be reached. Nodes contain only `id` and `title`; both endpoints of each directed edge are in the returned nodes.
+- **Response Shape (`200 OK`)**:
+  ```json
+  {
+    "nodes": [
+      {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "title": "Calculus"
+      },
+      {
+        "id": "22222222-2222-4222-8222-222222222222",
+        "title": "Limits"
+      }
+    ],
+    "edges": [
+      {
+        "id": "44444444-4444-4444-8444-444444444444",
+        "source_concept_id": "22222222-2222-4222-8222-222222222222",
+        "target_concept_id": "11111111-1111-4111-8111-111111111111",
+        "edge_type": "prerequisite_of"
+      }
+    ],
+    "truncated": false
+  }
+  ```
+
+The separate qualitative learner read is not yet mounted. The five stored
+learner dimensions are `recognition`, `conceptual_intuition`,
+`formal_derivation`, `problem_solving`, and `retention`; none are fields on the
+graph reads.
+
+#### Graph Error Responses
+
+The implemented graph request and authentication errors use `{"detail": "..."}`:
+
+- **400 Bad Request** (`{"detail": "Invalid graph request"}`): Malformed path UUIDs, raw query strings exceeding 256 bytes, unexpected or duplicate query keys, out-of-range numerical bounds, or malformed/invalid cursors.
+- **401 Unauthorized** (`{"detail": "Authentication required"}`): Missing, invalid, or revoked session token; includes `WWW-Authenticate: Bearer`.
+- **404 Not Found** (`{"detail": "Graph concept not found"}`): Requested concept ID does not exist or is owned by another user. Absent and foreign concepts return identical 404 responses to prevent cross-account concept enumeration.
+- **503 Service Unavailable** (`{"detail": "Graph unavailable"}` or `{"detail": "Authentication unavailable"}`): Database disconnection or transient backend outage.
+
+Tested contracts: [tests/test_graph_app.py](tests/test_graph_app.py), [tests/test_graph_routes.py](tests/test_graph_routes.py), and [tests/test_graph_cursors.py](tests/test_graph_cursors.py).
 
 ### Configuration and Schema Generation
 
@@ -21,7 +123,7 @@ Application startup requires a valid `DATABASE_URL` and auth settings unless the
 
 ### Architecture and Metadata Boundaries
 
-- **API and repository ownership**: Protected handlers derive caller identity from a validated Bearer session. The graph and learner repositories take an explicit `owner_id` and scope their queries to it. Future domain endpoints must supply that owner from the authenticated principal, not the request body or query.
+- **API and repository ownership**: Protected handlers derive caller identity from a validated Bearer session. The graph and learner repositories take an explicit `owner_id` and scope their queries to it. Mounted graph read handlers supply that owner from `principal.user_id`. Future domain endpoints must likewise supply that owner from the authenticated principal, never from the request body or query.
 - **OpenAPI Security Metadata**: Bearer token extraction and session authentication are enforced programmatically by HTTP route handlers and FastAPI dependencies (`parse_bearer_token`, `build_auth_dependency`). Bearer authentication is not declared as a `securitySchemes` component in checked OpenAPI schema metadata.
 
 ### Auth Error Responses
@@ -85,8 +187,8 @@ Unimplemented endpoints will follow these shared design conventions (this sectio
 - **Bounded Inputs and Outputs**: Request payloads and response models enforce strict typing, size bounds, and forbidden extra fields, preventing internal ORM leakage.
 - **Stable Public Error Details**: Errors return constant `{"detail": "..."}` messages without echoing internal server exceptions or unsanitized caller inputs.
 - **Session-Derived Ownership**: Endpoints determine entity ownership strictly from the authenticated Bearer session, never from user-supplied query or body parameters.
-- **Compact Lists vs. Node Details**: Graph collection endpoints return lightweight summaries (`id`, `title`). Node descriptions and extended attributes require dedicated detail lookups. Heavy learner state blobs are omitted from graph listings.
-- **Keyset Pagination**: List responses use bounded limits and caller-opaque cursors formatted as `{"items": [...], "next_cursor": ...}`, where `next_cursor: null` indicates exhaustion. The underlying database repository currently implements an ascending UUID keyset; specific HTTP routes, default limits, persistence guarantees, and snapshot isolation levels are not promised here.
+- **Compact Lists vs. Detailed Entities**: Following the separation established by the graph read endpoints, future collection endpoints (e.g., lesson plans, sources, learner records) return lightweight summaries (`id`, `title` or status). Heavy entity descriptions and learner state blobs require dedicated detail lookups.
+- **Keyset Pagination for Future Collections**: Future collection endpoints will continue using bounded limits and caller-opaque ascending keyset cursors formatted as `{"items": [...], "next_cursor": ...}`, where `next_cursor: null` indicates page exhaustion.
 - **Asynchronous Operations**: Slow agent reasoning and lesson-plan generation operations return a server-issued opaque `job_id`.
 - **Progress Envelope**: Progress updates use a typed envelope identifying the `job_id` and event kind with a kind-specific payload. Transport protocol, route paths, status enum variants, and replay semantics remain deferred.
 - **Job Telemetry**: Progress counters distinguish unknown values from zero. Owner verification, job reattachment, and cancellation mechanisms will be specified in the runtime events task.

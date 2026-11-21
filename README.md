@@ -35,29 +35,32 @@ Initial foundations are implemented and locally tested:
 - **Backend and database infrastructure**: A containerized FastAPI service with
   a health probe, PostgreSQL persistence, and Alembic migrations, tested locally
   with Docker Compose.
-- **Graph and learner repositories**: Owner-scoped knowledge graph repository with
-  bounded queries, cycle-safe traversal, and keyset pagination; qualitative
-  five-dimension learner state tracking.
 - **Authentication**: Backend bootstrap, login, session lookup, and logout under
   `/api/v1/auth`, with Argon2id passwords, revocable opaque sessions, and shared
   PostgreSQL rate limits. These routes are not yet connected to the desktop UI.
-- **Frontend desktop shell**: Minimal Tauri v2 / React shell featuring Vim-style
-  panel and target focus navigation, uniform hint jumps, and an accessible command
-  palette styled with Computer Modern typography and the specified palette. A
-  generic JSON API transport and generated compile-time OpenAPI types are available
-  independently of UI integration.
+- **Knowledge graph read slice**: Authenticated, owner-scoped concept listing,
+  detail retrieval, and bounded neighborhood traversal mounted under
+  `/api/v1/graph`. Graph mutations/writes and dedicated learner HTTP routes are not
+  mounted.
+- **Frontend shell and graph workspace**: Minimal Tauri v2 / React desktop shell
+  featuring Vim-style panel and target focus navigation, uniform hint jumps, and
+  an accessible command palette styled with Computer Modern typography and the
+  specified palette. Includes a reusable standalone knowledge graph workspace
+  (concept catalog, detail pane, and neighborhood view) verified by DOM tests.
+  Typed API adapters and generated OpenAPI types are also available.
 
 These foundations provide structural scaffolding rather than a working learning
 application:
 - Desktop account and keyring integration, frontend-to-backend UI connectivity,
-  domain graph APIs, lesson planning, teaching loops, document uploads, and online
+  graph write/mutation endpoints, dedicated learner HTTP routes, lesson planning
+  and lesson-subgraph generation, teaching loops, document uploads, and online
   search remain unfinished.
-- The desktop shell displays static placeholders (including a placeholder graph
-  canvas and a read-only request input) rather than a functional knowledge graph
-  or active curriculum.
+- The main desktop `App` shell displays static placeholders (including a placeholder
+  graph canvas and a read-only request input) rather than the standalone graph
+  workspace or an active curriculum.
 - Host web unit tests, production web builds enforcing the offline OpenAPI schema
   drift gate (`npm run build`), and Rust formatting are verified; full native
-  Tauri desktop compilation and installers are not yet validated.
+  Tauri desktop compilation and release installers are not yet validated.
 - Remote deployment behind an Nginx TLS reverse proxy, reachable only through
   Tailscale, is a design target per [SPECS.md](SPECS.md), not a deployment already
   configured or tested. Initial integration targets a local Docker
