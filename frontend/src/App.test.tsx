@@ -204,7 +204,7 @@ describe("Hint Mode (enter, cancel, jump, Escape preservation)", () => {
     fireEvent.keyDown(window, { key: "f" });
 
     // Live announcement for entering hints
-    const liveRegion = screen.getByRole("status");
+    const liveRegion = screen.getByRole("status", { name: "" });
     expect(liveRegion).toHaveTextContent(/hint mode activated/i);
 
     // Badges must be rendered for visible enabled targets
@@ -255,7 +255,7 @@ describe("Hint Mode (enter, cancel, jump, Escape preservation)", () => {
 
     // Hint overlay is closed
     expect(screen.queryByTestId("hint-badge-s")).not.toBeInTheDocument();
-    const liveRegion = screen.getByRole("status");
+    const liveRegion = screen.getByRole("status", { name: "" });
     expect(liveRegion).toHaveTextContent(/focus jumped to s/i);
 
     // Press Escape AFTER jump: must NOT unexpectedly move focus back to lessonTarget
@@ -892,7 +892,7 @@ describe("Command Palette Whole-App Integration", () => {
     // Enter hint mode with 'f'
     fireEvent.keyDown(window, { key: "f" });
     expect(screen.getByTestId("hint-badge-a")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent(/hint mode activated/i);
+    expect(screen.getByRole("status", { name: "" })).toHaveTextContent(/hint mode activated/i);
 
     // Open palette with Ctrl+K while hints active
     act(() => {

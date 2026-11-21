@@ -1,11 +1,29 @@
 import { useState, useRef, useCallback, useMemo } from "react";
 import { useFocusRegistry, HintOverlay } from "./keyboard";
 import { CommandPalette, createScaffoldActions, useCommandShortcut } from "./commands";
+import { BackendAccountPanel } from "./settings/BackendAccountPanel";
+import { useBackendSession } from "./settings/useBackendSession";
 
 export default function App(): JSX.Element {
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
   const triggerButtonRef = useRef<HTMLButtonElement | null>(null);
   const priorElementRef = useRef<HTMLElement | null>(null);
+
+  const {
+    backend,
+    signedInBackend,
+    signOutResult,
+    onUseOrigin,
+    acceptSession,
+    onSignedOut,
+  } = useBackendSession();
+
+  const signOutNotice =
+    signOutResult === "confirmed"
+      ? "Signed out."
+      : signOutResult === "unconfirmed"
+      ? "Signed out locally. Server sign-out could not be confirmed."
+      : "";
 
   const { hints, typedQuery, announcement, isHintMode } = useFocusRegistry({
     enabled: !isPaletteOpen,
@@ -51,6 +69,7 @@ export default function App(): JSX.Element {
 
   return (
     <div className="relative flex h-screen w-screen flex-col bg-background text-foreground font-serif selection:bg-accent/30 selection:text-foreground">
+      <style>{`.backend-settings:not([open]) > .backend-settings-panel { display: none; }`}</style>
       {/* Screen-reader live announcement region and hint badges */}
       <HintOverlay
         hints={hints}
@@ -69,8 +88,8 @@ export default function App(): JSX.Element {
       />
 
       {/* Top Application Header */}
-      <header className="flex h-10 items-center justify-between border-b border-foreground/20 px-4 text-xs tracking-wider">
-        <div className="flex items-center gap-4">
+      <header className="relative flex min-h-10 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-foreground/20 px-4 py-1 text-xs tracking-wider">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <span className="font-bold text-accent">SARASWATI</span>
           <button
             ref={triggerButtonRef}
@@ -82,9 +101,32 @@ export default function App(): JSX.Element {
             <span>Commands</span>
             <kbd className="text-[10px] text-foreground/40 font-serif">Ctrl+K</kbd>
           </button>
+
+          <details className="backend-settings">
+            <summary className="cursor-pointer select-none rounded border border-foreground/20 bg-background px-2 py-0.5 text-[11px] text-foreground/80 hover:text-accent hover:border-accent font-serif">
+              Backend settings
+            </summary>
+            <div className="backend-settings-panel absolute right-4 top-full z-30 mt-1.5 max-h-[calc(100dvh-6rem)] w-80 max-w-[calc(100vw-2rem)] overflow-y-auto rounded border border-foreground/20 bg-background font-serif shadow-lg">
+              <BackendAccountPanel
+                initialOrigin={backend?.origin ?? "http://127.0.0.1:8000"}
+                backend={backend}
+                signedInBackend={signedInBackend}
+                onUseOrigin={onUseOrigin}
+                acceptSession={acceptSession}
+                onSignedOut={onSignedOut}
+              />
+            </div>
+          </details>
         </div>
         <span className="text-foreground/60">Startup: No lesson plan selected</span>
       </header>
+      <div
+        role="status"
+        aria-label="Account activity"
+        className={signOutNotice ? "px-4 py-1 text-xs text-foreground/80" : "sr-only"}
+      >
+        {signOutNotice}
+      </div>
 
       {/* Main Workspace: Split between Left (Lesson Plans) and Center (Knowledge Graph) */}
       <main className="flex flex-1 min-h-0 overflow-hidden">
