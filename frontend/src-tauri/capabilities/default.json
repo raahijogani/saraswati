@@ -4,6 +4,7 @@
   "description": "Default conservative permissions for Saraswati desktop",
   "windows": ["main"],
   "permissions": [
-    "core:default"
+    "core:default",
+    "allow-backend-request"
   ]
 }
