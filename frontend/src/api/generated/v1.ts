@@ -107,6 +107,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/graph/concepts/{concept_id}/neighborhood": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Concept Neighborhood */
+        get: operations["get_concept_neighborhood_api_v1_graph_concepts__concept_id__neighborhood_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -250,6 +267,34 @@ export interface components {
             title: string;
         };
         /**
+         * EdgeSummaryResponse
+         * @description Lightweight directed graph edge projection response model.
+         */
+        EdgeSummaryResponse: {
+            edge_type: components["schemas"]["EdgeType"];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Source Concept Id
+             * Format: uuid
+             */
+            source_concept_id: string;
+            /**
+             * Target Concept Id
+             * Format: uuid
+             */
+            target_concept_id: string;
+        };
+        /**
+         * EdgeType
+         * @description Supported directed edge types between concepts.
+         * @enum {string}
+         */
+        EdgeType: "prerequisite_of" | "implies" | "derived_from" | "generalizes" | "analogous_to" | "applied_in";
+        /**
          * GraphErrorResponse
          * @description Structured error response for graph read endpoints.
          */
@@ -259,6 +304,18 @@ export interface components {
              * @enum {string}
              */
             detail: "Invalid graph request" | "Authentication required" | "Graph concept not found" | "Graph unavailable" | "Authentication unavailable";
+        };
+        /**
+         * GraphTraversalResponse
+         * @description Bounded graph traversal projection response model.
+         */
+        GraphTraversalResponse: {
+            /** Edges */
+            edges: components["schemas"]["EdgeSummaryResponse"][];
+            /** Nodes */
+            nodes: components["schemas"]["ConceptSummaryResponse"][];
+            /** Truncated */
+            truncated: boolean;
         };
     };
     responses: never;
@@ -869,6 +926,85 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConceptDetailResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphErrorResponse"];
+                };
+            };
+        };
+    };
+    get_concept_neighborhood_api_v1_graph_concepts__concept_id__neighborhood_get: {
+        parameters: {
+            query?: {
+                /** @description Traversal direction: 'predecessors' (incoming) or 'successors' (outgoing). */
+                direction?: "predecessors" | "successors";
+                /** @description Comma-separated list of 1 to 6 unique edge types to traverse. */
+                edge_types?: string;
+                /** @description Maximum traversal depth from start concept (0 to 20). */
+                max_depth?: number;
+                /** @description Maximum number of unique nodes to return (1 to 500). */
+                max_nodes?: number;
+                /** @description Maximum number of edges to return (1 to 2000). */
+                max_edges?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Canonical 36-character lowercase hyphenated UUID concept identifier. */
+                concept_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphTraversalResponse"];
                 };
             };
             /** @description Bad Request */

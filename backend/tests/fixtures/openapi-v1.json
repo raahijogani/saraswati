@@ -220,6 +220,51 @@
         "title": "ConceptSummaryResponse",
         "type": "object"
       },
+      "EdgeSummaryResponse": {
+        "additionalProperties": false,
+        "description": "Lightweight directed graph edge projection response model.",
+        "properties": {
+          "edge_type": {
+            "$ref": "#/components/schemas/EdgeType"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "source_concept_id": {
+            "format": "uuid",
+            "title": "Source Concept Id",
+            "type": "string"
+          },
+          "target_concept_id": {
+            "format": "uuid",
+            "title": "Target Concept Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "source_concept_id",
+          "target_concept_id",
+          "edge_type"
+        ],
+        "title": "EdgeSummaryResponse",
+        "type": "object"
+      },
+      "EdgeType": {
+        "description": "Supported directed edge types between concepts.",
+        "enum": [
+          "prerequisite_of",
+          "implies",
+          "derived_from",
+          "generalizes",
+          "analogous_to",
+          "applied_in"
+        ],
+        "title": "EdgeType",
+        "type": "string"
+      },
       "GraphErrorResponse": {
         "additionalProperties": false,
         "description": "Structured error response for graph read endpoints.",
@@ -240,6 +285,37 @@
           "detail"
         ],
         "title": "GraphErrorResponse",
+        "type": "object"
+      },
+      "GraphTraversalResponse": {
+        "additionalProperties": false,
+        "description": "Bounded graph traversal projection response model.",
+        "properties": {
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/EdgeSummaryResponse"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/ConceptSummaryResponse"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "nodes",
+          "edges",
+          "truncated"
+        ],
+        "title": "GraphTraversalResponse",
         "type": "object"
       }
     }
@@ -987,6 +1063,148 @@
           }
         },
         "summary": "Get Concept",
+        "tags": [
+          "graph"
+        ]
+      }
+    },
+    "/api/v1/graph/concepts/{concept_id}/neighborhood": {
+      "get": {
+        "operationId": "get_concept_neighborhood_api_v1_graph_concepts__concept_id__neighborhood_get",
+        "parameters": [
+          {
+            "description": "Canonical 36-character lowercase hyphenated UUID concept identifier.",
+            "in": "path",
+            "name": "concept_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Traversal direction: 'predecessors' (incoming) or 'successors' (outgoing).",
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "default": "predecessors",
+              "enum": [
+                "predecessors",
+                "successors"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Comma-separated list of 1 to 6 unique edge types to traverse.",
+            "in": "query",
+            "name": "edge_types",
+            "required": false,
+            "schema": {
+              "default": "prerequisite_of",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Maximum traversal depth from start concept (0 to 20).",
+            "in": "query",
+            "name": "max_depth",
+            "required": false,
+            "schema": {
+              "default": 3,
+              "maximum": 20,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Maximum number of unique nodes to return (1 to 500).",
+            "in": "query",
+            "name": "max_nodes",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Maximum number of edges to return (1 to 2000).",
+            "in": "query",
+            "name": "max_edges",
+            "required": false,
+            "schema": {
+              "default": 1000,
+              "maximum": 2000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphTraversalResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphErrorResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "Get Concept Neighborhood",
         "tags": [
           "graph"
         ]

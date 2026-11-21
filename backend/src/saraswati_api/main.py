@@ -11,7 +11,10 @@ from saraswati_api.auth.config import AuthSettings
 from saraswati_api.auth.routes import build_auth_dependency, create_auth_router
 from saraswati_api.auth.runtime import AuthRuntime, auth_runtime_context
 from saraswati_api.auth.service import AuthService, AuthServiceError
-from saraswati_api.graph_routes import create_graph_read_router
+from saraswati_api.graph_routes import (
+    create_graph_neighborhood_router,
+    create_graph_read_router,
+)
 
 DEFAULT_ALLOWED_ORIGINS: list[str] = ["http://localhost:5173"]
 
@@ -109,6 +112,12 @@ def create_app(
     application.state.auth_principal_dependency = build_auth_dependency(get_service)
     application.include_router(
         create_graph_read_router(
+            require_principal=application.state.auth_principal_dependency,
+            get_session_factory=get_session_factory,
+        )
+    )
+    application.include_router(
+        create_graph_neighborhood_router(
             require_principal=application.state.auth_principal_dependency,
             get_session_factory=get_session_factory,
         )
