@@ -67,6 +67,16 @@ class LessonPlanSummary:
 
 
 @dataclass(frozen=True)
+class LessonPlanSubgraph:
+    """Induced subgraph projection for an owned lesson plan."""
+
+    plan: LessonPlanSummary
+    nodes: tuple[ConceptSummary, ...]
+    edges: tuple[EdgeSummary, ...]
+    truncated: bool
+
+
+@dataclass(frozen=True)
 class Page:
     """Keyset-paginated slice of items with next cursor."""
     items: list[Any]
@@ -584,6 +594,100 @@ class GraphRepository:
             for r in items_rows
         ]
         return Page(items=items, next_cursor=next_cursor)
+
+    def get_lesson_plan_subgraph(
+        self,
+        plan_id: UUID,
+        *,
+        max_nodes: int = 100,
+        max_edges: int = 200,
+    ) -> LessonPlanSubgraph:
+        """Read the target first, then bounded members and their induced edges.
+
+        This display projection uses up to three no-autoflush SELECTs in the
+        caller's transaction, not necessarily one snapshot under READ COMMITTED.
+        """
+        if type(plan_id) is not UUID:
+            raise ValueError("plan_id must be a UUID")
+        if type(max_nodes) is not int or not 1 <= max_nodes <= 500:
+            raise ValueError("max_nodes must be an integer between 1 and 500")
+        if type(max_edges) is not int or not 1 <= max_edges <= 2000:
+            raise ValueError("max_edges must be an integer between 1 and 2000")
+
+        plan_stmt = (
+            select(
+                LessonPlan.id,
+                LessonPlan.title,
+                LessonPlan.target_concept_id,
+                Concept.title,
+            )
+            .join(
+                Concept,
+                (Concept.id == LessonPlan.target_concept_id)
+                & (Concept.owner_id == LessonPlan.owner_id),
+            )
+            .where(
+                LessonPlan.owner_id == self.owner_id,
+                LessonPlan.id == plan_id,
+            )
+            .execution_options(autoflush=False)
+        )
+        plan_row = self.session.execute(plan_stmt).one_or_none()
+        if plan_row is None:
+            raise GraphNotFoundError("Lesson plan not found")
+
+        owned_plan_id, plan_title, target_id, target_title = plan_row
+        plan = LessonPlanSummary(owned_plan_id, plan_title, target_id)
+
+        # The target occupies one slot; the last SQL row can serve as a sentinel.
+        member_limit = max_nodes - 1
+        member_stmt = (
+            select(Concept.id, Concept.title)
+            .join(
+                LessonPlanMembership,
+                (LessonPlanMembership.concept_id == Concept.id)
+                & (LessonPlanMembership.owner_id == Concept.owner_id),
+            )
+            .where(
+                LessonPlanMembership.owner_id == self.owner_id,
+                LessonPlanMembership.plan_id == owned_plan_id,
+                Concept.id != target_id,
+            )
+            .order_by(Concept.id.asc())
+            .limit(max_nodes)
+            .execution_options(autoflush=False)
+        )
+        member_rows = self.session.execute(member_stmt).all()
+        nodes = (
+            ConceptSummary(target_id, target_title),
+            *(ConceptSummary(concept_id, title) for concept_id, title in member_rows[:member_limit]),
+        )
+
+        # Edges touching an omitted node are not part of this projection.
+        returned_node_ids = [node.id for node in nodes]
+        edge_stmt = (
+            select(
+                ConceptEdge.id,
+                ConceptEdge.source_concept_id,
+                ConceptEdge.target_concept_id,
+                ConceptEdge.edge_type,
+            )
+            .where(
+                ConceptEdge.owner_id == self.owner_id,
+                ConceptEdge.source_concept_id.in_(returned_node_ids),
+                ConceptEdge.target_concept_id.in_(returned_node_ids),
+            )
+            .order_by(ConceptEdge.id.asc())
+            .limit(max_edges + 1)
+            .execution_options(autoflush=False)
+        )
+        edge_rows = self.session.execute(edge_stmt).all()
+        return LessonPlanSubgraph(
+            plan=plan,
+            nodes=nodes,
+            edges=tuple(EdgeSummary(*row) for row in edge_rows[:max_edges]),
+            truncated=len(member_rows) > member_limit or len(edge_rows) > max_edges,
+        )
 
     # -------------------------------------------------------------------------
     # Traversal operations
