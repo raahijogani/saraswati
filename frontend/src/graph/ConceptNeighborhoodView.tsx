@@ -1,17 +1,27 @@
 import { useCallback, useId, useMemo, useState } from 'react';
 import type { GraphNeighborhoodApi } from '../api/graphNeighborhood';
 import type { GraphApi } from '../api/graph';
+import type { LearnerApi } from '../api/learner';
 import { useGraphNeighborhood, type GraphNeighborhoodState } from './useGraphNeighborhood';
 import { useConceptDetail } from './useConceptDetail';
+import { useLearnerDimensions } from './useLearnerDimensions';
 import { ConceptGraphCanvas } from './ConceptGraphCanvas';
 import { ConceptGraphOutline } from './ConceptGraphOutline';
 import { ConceptDetailPane } from './ConceptDetailPane';
+import { LearnerDimensionsPane } from './LearnerDimensionsPane';
 
+/**
+ * Readonly props for {@link ConceptNeighborhoodView}.
+ *
+ * Callers must use stable adapters for the same account/backend across normal
+ * component rerenders and replace all affected adapters on access-scope changes.
+ */
 export interface ConceptNeighborhoodViewProps {
   readonly neighborhoodApi: Pick<GraphNeighborhoodApi, 'getNeighborhood'> | null;
   readonly conceptApi: Pick<GraphApi, 'getConcept'> | null;
   readonly rootConceptId: string | null;
   readonly currentConceptId?: string | null;
+  readonly learnerApi?: Pick<LearnerApi, 'getQualitative'> | null;
 }
 
 const STATUS_UNSELECTED = 'Choose a starting concept to explore its neighborhood.';
@@ -46,6 +56,7 @@ export function ConceptNeighborhoodView({
   conceptApi,
   rootConceptId,
   currentConceptId,
+  learnerApi,
 }: ConceptNeighborhoodViewProps): JSX.Element {
   const headingId = useId();
 
@@ -65,6 +76,7 @@ export function ConceptNeighborhoodView({
     neighborhoodState.status === 'ready' ? selectedConceptId : null;
 
   const detailState = useConceptDetail(conceptApi, effectiveDetailConceptId);
+  const learnerState = useLearnerDimensions(learnerApi ?? null, effectiveDetailConceptId);
 
   const handleSelectConcept = useCallback(
     (conceptId: string) => {
@@ -117,6 +129,7 @@ export function ConceptNeighborhoodView({
       </div>
 
       <ConceptDetailPane state={detailState} />
+      {learnerApi != null && <LearnerDimensionsPane state={learnerState} />}
     </section>
   );
 }

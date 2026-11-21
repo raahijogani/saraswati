@@ -1,22 +1,27 @@
 import { useCallback, useId, useMemo, useState } from 'react';
 import type { GraphApi } from '../api/graph';
 import type { GraphNeighborhoodApi } from '../api/graphNeighborhood';
+import type { LearnerApi } from '../api/learner';
 import { ConceptCatalogPanel } from './ConceptCatalogPanel';
 import { ConceptNeighborhoodView } from './ConceptNeighborhoodView';
 
 /**
  * Readonly props for {@link ConceptGraphWorkspace}.
  *
- * API identity represents an immutable access scope. Callers must replace
- * adapters on account, backend, or session boundaries (not mutate them in place),
- * and keep them stable across normal component rerenders. The adapter pair is
- * treated as a single unified access scope; neither adapter is queried when either
- * is null.
+ * API identity represents an immutable access scope. Callers must use stable
+ * adapters for the same account/backend across normal component rerenders and
+ * replace all affected adapters on access-scope changes (e.g. account, backend,
+ * or session boundaries, never mutating them in place).
+ *
+ * The concept and neighborhood adapter pair is treated as a single unified access
+ * scope; neither adapter is queried when either is null. The optional learner
+ * dimensions adapter is passed through to the neighborhood view.
  */
 export interface ConceptGraphWorkspaceProps {
   readonly conceptApi: GraphApi | null;
   readonly neighborhoodApi: GraphNeighborhoodApi | null;
   readonly currentConceptId?: string | null;
+  readonly learnerApi?: Pick<LearnerApi, 'getQualitative'> | null;
 }
 
 interface RootSnapshot {
@@ -31,6 +36,7 @@ export function ConceptGraphWorkspace({
   conceptApi,
   neighborhoodApi,
   currentConceptId,
+  learnerApi,
 }: ConceptGraphWorkspaceProps): JSX.Element {
   const headingId = useId();
   const scope = useMemo(() => Symbol(), [conceptApi, neighborhoodApi]);
@@ -75,6 +81,7 @@ export function ConceptGraphWorkspace({
             conceptApi={conceptApi}
             rootConceptId={rootConceptId}
             currentConceptId={currentConceptId}
+            learnerApi={learnerApi}
           />
         </div>
       )}
