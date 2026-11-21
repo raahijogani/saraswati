@@ -58,6 +58,15 @@ class EdgeSummary:
 
 
 @dataclass(frozen=True)
+class LessonPlanSummary:
+    """Summary projection of an owned lesson plan."""
+
+    id: UUID
+    title: str
+    target_concept_id: UUID
+
+
+@dataclass(frozen=True)
 class Page:
     """Keyset-paginated slice of items with next cursor."""
     items: list[Any]
@@ -519,6 +528,61 @@ class GraphRepository:
             next_cursor = None
 
         items = [ConceptSummary(id=r.id, title=r.title) for r in items_rows]
+        return Page(items=items, next_cursor=next_cursor)
+
+    # -------------------------------------------------------------------------
+    # Lesson plan operations
+    # -------------------------------------------------------------------------
+
+    def list_lesson_plans(
+        self,
+        *,
+        limit: int = 100,
+        after_id: UUID | None = None,
+    ) -> Page:
+        """List owned lesson plans using deterministic keyset pagination (ascending UUID).
+
+        The cursor is a UUID boundary, not a plan lookup. Fetches limit + 1
+        projected rows without joins, locks, autoflush, or writes.
+        """
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("limit must be an integer between 1 and 500")
+        if after_id is not None and not isinstance(after_id, UUID):
+            raise ValueError("after_id must be a UUID or None")
+
+        stmt = (
+            select(
+                LessonPlan.id,
+                LessonPlan.title,
+                LessonPlan.target_concept_id,
+            )
+            .where(LessonPlan.owner_id == self.owner_id)
+        )
+        if after_id is not None:
+            stmt = stmt.where(LessonPlan.id > after_id)
+
+        stmt = (
+            stmt.order_by(LessonPlan.id.asc())
+            .limit(limit + 1)
+            .execution_options(autoflush=False)
+        )
+        rows = self.session.execute(stmt).all()
+
+        if len(rows) > limit:
+            items_rows = rows[:limit]
+            next_cursor: UUID | None = items_rows[-1].id
+        else:
+            items_rows = rows
+            next_cursor = None
+
+        items = [
+            LessonPlanSummary(
+                id=r.id,
+                title=r.title,
+                target_concept_id=r.target_concept_id,
+            )
+            for r in items_rows
+        ]
         return Page(items=items, next_cursor=next_cursor)
 
     # -------------------------------------------------------------------------
