@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, assert } from 'vitest';
 import {
   createAuthApi,
   type AuthApi,
@@ -37,12 +37,12 @@ describe('AuthApi', () => {
   }
 
   let mockTransport: ApiTransport;
-  let requestMock: ReturnType<typeof vi.fn>;
+  let requestMock: ReturnType<typeof vi.fn<ApiTransport['request']>>;
   let api: AuthApi;
 
   beforeEach(() => {
     vi.restoreAllMocks();
-    requestMock = vi.fn();
+    requestMock = vi.fn<ApiTransport['request']>();
     mockTransport = {
       request: requestMock,
     };
@@ -65,7 +65,7 @@ describe('AuthApi', () => {
         auth: 'none',
         signal,
       });
-      const options = requestMock.mock.calls[0][1];
+      const options = requestMock.mock.calls[0][1]!;
       expect(options.signal).toBe(signal);
     });
 
@@ -79,7 +79,7 @@ describe('AuthApi', () => {
         method: 'GET',
         auth: 'none',
       });
-      const options = requestMock.mock.calls[0][1];
+      const options = requestMock.mock.calls[0][1]!;
       expect(options.signal).toBeUndefined();
       expect('body' in options).toBe(false);
     });
@@ -96,7 +96,7 @@ describe('AuthApi', () => {
         auth: 'none',
         signal,
       });
-      const options = requestMock.mock.calls[0][1];
+      const options = requestMock.mock.calls[0][1]!;
       expect(options.signal).toBe(signal);
       expect('body' in options).toBe(false);
     });
@@ -123,7 +123,7 @@ describe('AuthApi', () => {
         },
         signal,
       });
-      const options = requestMock.mock.calls[0][1];
+      const options = requestMock.mock.calls[0][1]!;
       expect(options.signal).toBe(signal);
     });
 
@@ -147,7 +147,7 @@ describe('AuthApi', () => {
         },
         signal,
       });
-      const options = requestMock.mock.calls[0][1];
+      const options = requestMock.mock.calls[0][1]!;
       expect(options.signal).toBe(signal);
     });
 
@@ -163,7 +163,7 @@ describe('AuthApi', () => {
         auth: 'required',
         signal,
       });
-      const options = requestMock.mock.calls[0][1];
+      const options = requestMock.mock.calls[0][1]!;
       expect(options.signal).toBe(signal);
       expect('body' in options).toBe(false);
     });
@@ -180,7 +180,7 @@ describe('AuthApi', () => {
         auth: 'required',
         signal,
       });
-      const options = requestMock.mock.calls[0][1];
+      const options = requestMock.mock.calls[0][1]!;
       expect(options.signal).toBe(signal);
       expect('body' in options).toBe(false);
     });
@@ -188,19 +188,19 @@ describe('AuthApi', () => {
     it('proves public operations specify auth none without protected get', async () => {
       requestMock.mockResolvedValue({ status: 'ok' });
       await api.health();
-      expect(requestMock.mock.calls[0][1].auth).toBe('none');
+      expect(requestMock.mock.calls[0][1]!.auth).toBe('none');
 
       requestMock.mockResolvedValue({ available: false });
       await api.bootstrapStatus();
-      expect(requestMock.mock.calls[1][1].auth).toBe('none');
+      expect(requestMock.mock.calls[1][1]!.auth).toBe('none');
 
       requestMock.mockResolvedValue(validSession());
       await api.bootstrap({ username: 'u', password: 'p', bootstrap_token: 'b' });
-      expect(requestMock.mock.calls[2][1].auth).toBe('none');
+      expect(requestMock.mock.calls[2][1]!.auth).toBe('none');
 
       requestMock.mockResolvedValue(validSession());
       await api.login({ username: 'u', password: 'p' });
-      expect(requestMock.mock.calls[3][1].auth).toBe('none');
+      expect(requestMock.mock.calls[3][1]!.auth).toBe('none');
     });
   });
 
@@ -220,11 +220,12 @@ describe('AuthApi', () => {
 
       await api.login(input);
       expect(requestMock).toHaveBeenCalledTimes(1);
-      const body = requestMock.mock.calls[0][1].body;
+      const body = requestMock.mock.calls[0][1]!.body;
       expect(body).toEqual({
         username: 'alice_canary',
         password: 'password_plain_123',
       });
+      assert(typeof body === 'object' && body !== null);
       expect('canary' in body).toBe(false);
       expect('extra_info' in body).toBe(false);
       expect('count' in body).toBe(false);
@@ -242,12 +243,13 @@ describe('AuthApi', () => {
 
       await api.bootstrap(input);
       expect(requestMock).toHaveBeenCalledTimes(1);
-      const body = requestMock.mock.calls[0][1].body;
+      const body = requestMock.mock.calls[0][1]!.body;
       expect(body).toEqual({
         username: 'admin_canary',
         password: 'password_plain_123',
         bootstrap_token: 'bootstrap_secret_123',
       });
+      assert(typeof body === 'object' && body !== null);
       expect('canary' in body).toBe(false);
       expect(Object.keys(body).sort()).toEqual(['bootstrap_token', 'password', 'username']);
     });

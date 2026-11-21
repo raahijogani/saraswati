@@ -22,12 +22,12 @@ describe('GraphApi', () => {
   const VALID_CURSOR_2 = 'v1.a-b_0123456789ABCDEF01';
 
   let mockTransport: ApiTransport;
-  let requestMock: ReturnType<typeof vi.fn>;
+  let requestMock: ReturnType<typeof vi.fn<ApiTransport['request']>>;
   let api: GraphApi;
 
   beforeEach(() => {
     vi.restoreAllMocks();
-    requestMock = vi.fn();
+    requestMock = vi.fn<ApiTransport['request']>();
     mockTransport = {
       request: requestMock,
     };
@@ -114,7 +114,7 @@ describe('GraphApi', () => {
         method: 'GET',
         auth: 'required',
       });
-      const options = requestMock.mock.calls[0][1];
+      const options = requestMock.mock.calls[0][1]!;
       expect('body' in options).toBe(false);
       expect('signal' in options).toBe(false);
     });
@@ -202,7 +202,7 @@ describe('GraphApi', () => {
 
       await api.listConcepts(undefined, controller.signal);
       expect(requestMock).toHaveBeenCalledTimes(1);
-      const options = requestMock.mock.calls[0][1];
+      const options = requestMock.mock.calls[0][1]!;
       expect(options.signal).toBe(controller.signal);
     });
 
@@ -210,7 +210,7 @@ describe('GraphApi', () => {
       requestMock.mockResolvedValueOnce({ items: [], next_cursor: null });
 
       await api.listConcepts({ limit: 5 }, undefined);
-      const options = requestMock.mock.calls[0][1];
+      const options = requestMock.mock.calls[0][1]!;
       expect('signal' in options).toBe(false);
     });
 
@@ -771,7 +771,7 @@ describe('GraphApi', () => {
         method: 'GET',
         auth: 'required',
       });
-      const options = requestMock.mock.calls[0][1];
+      const options = requestMock.mock.calls[0][1]!;
       expect('body' in options).toBe(false);
       expect('signal' in options).toBe(false);
     });
@@ -803,7 +803,7 @@ describe('GraphApi', () => {
       });
 
       await api.getConcept(VALID_UUID_1, controller.signal);
-      const options = requestMock.mock.calls[0][1];
+      const options = requestMock.mock.calls[0][1]!;
       expect(options.signal).toBe(controller.signal);
     });
 
@@ -815,7 +815,7 @@ describe('GraphApi', () => {
       });
 
       await api.getConcept(VALID_UUID_1, undefined);
-      const options = requestMock.mock.calls[0][1];
+      const options = requestMock.mock.calls[0][1]!;
       expect('signal' in options).toBe(false);
     });
 
