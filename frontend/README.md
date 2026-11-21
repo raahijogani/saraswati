@@ -53,6 +53,8 @@ cargo fmt --manifest-path src-tauri/Cargo.toml --check    # Check Rust formattin
 
 > **Note**: Full native desktop application builds (`npm run tauri build` or OS installer packages) require additional system dependencies and are not yet validated in the repository check suite. Development validation relies on the web test suite, web bundle compilation, and Rust code formatting.
 
+The standalone native HTTP client has a separate loopback test suite: `cargo test --locked --manifest-path src-tauri/Cargo.toml --test backend_http`. On Linux it uses system OpenSSL; the locked build supports OpenSSL 3, not OpenSSL 4. If your system defaults to OpenSSL 4, set `OPENSSL_INCLUDE_DIR` and `OPENSSL_LIB_DIR` to the matching OpenSSL 3 headers and libraries installed by your distribution.
+
 ## OpenAPI Type Generation and Drift Gate
 
 The frontend includes compile-time TypeScript types generated from the backend's checked OpenAPI snapshot:
@@ -133,5 +135,5 @@ The desktop shell (`src/App.tsx`) connects UI controls with reviewed API adapter
 - **Unverified & Runtime Limitations**:
   - Native end-to-end execution against a separate backend is not verified.
   - The web preview's Content Security Policy can block requests to a separate backend origin before they reach the network.
-  - The Rust operation policy (`src-tauri/src/backend_operation.rs`) validates a closed set of routes and parameters; it does not send requests.
+  - The Rust operation policy and native HTTP client are implemented and tested against a local loopback fixture. The desktop renderer is not wired to the native client yet; the loopback tests do not verify remote TLS connectivity.
   - Remote deployment behind Nginx TLS, reachable only through Tailscale, remains a design target in [SPECS.md](../SPECS.md).
