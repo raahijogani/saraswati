@@ -3,6 +3,7 @@ import { useFocusRegistry, HintOverlay } from "./keyboard";
 import { CommandPalette, createScaffoldActions, useCommandShortcut } from "./commands";
 import { BackendAccountPanel } from "./settings/BackendAccountPanel";
 import { useBackendSession } from "./settings/useBackendSession";
+import { ConceptGraphWorkspace } from "./graph/ConceptGraphWorkspace";
 
 export default function App(): JSX.Element {
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
@@ -17,6 +18,10 @@ export default function App(): JSX.Element {
     acceptSession,
     onSignedOut,
   } = useBackendSession();
+
+  const backendGeneration = useMemo(() => Symbol(), [signedInBackend]);
+  const [openedGeneration, setOpenedGeneration] = useState<symbol | null>(null);
+  const isGraphOpen = signedInBackend !== null && openedGeneration === backendGeneration;
 
   const signOutNotice =
     signOutResult === "confirmed"
@@ -165,28 +170,55 @@ export default function App(): JSX.Element {
           data-focus-panel="knowledge-graph"
           data-focus-panel-order="2"
           tabIndex={0}
-          className="flex-1 p-4 flex flex-col items-center justify-center border-foreground/20 focus:outline-none focus:ring-1 focus:ring-accent"
+          className={`flex-1 min-w-0 overflow-y-auto p-4 flex flex-col border-foreground/20 focus:outline-none focus:ring-1 focus:ring-accent ${
+            isGraphOpen ? "gap-4" : "items-center justify-center"
+          }`}
         >
-          <div className="max-w-md text-center">
+          <div className={isGraphOpen ? "flex items-center justify-between gap-4" : "max-w-md text-center"}>
             <h2
               id="knowledge-graph-heading"
               className="text-xs uppercase tracking-widest text-accent font-bold mb-2"
             >
               Knowledge Graph
             </h2>
-            <p className="text-xs text-foreground/70 mb-4">
-              Knowledge graph overview is empty. Select or create a lesson plan
-              to visualize concepts and learner mastery.
-            </p>
-            <div
-              tabIndex={0}
-              data-focus-target="knowledge-graph-canvas"
-              data-focus-target-order="1"
-              className="h-32 w-full border border-dashed border-foreground/20 rounded flex items-center justify-center text-xs text-foreground/40 font-mono focus:outline-none focus:ring-1 focus:ring-accent"
-            >
-              [ Graph canvas placeholder ]
-            </div>
+            {signedInBackend === null ? (
+              <>
+                <p className="text-xs text-foreground/70 mb-4">
+                  Knowledge graph overview is empty. Select or create a lesson plan
+                  to visualize concepts and learner mastery.
+                </p>
+                <div
+                  tabIndex={0}
+                  data-focus-target="knowledge-graph-canvas"
+                  data-focus-target-order="1"
+                  className="h-32 w-full border border-dashed border-foreground/20 rounded flex items-center justify-center text-xs text-foreground/40 font-mono focus:outline-none focus:ring-1 focus:ring-accent"
+                >
+                  [ Graph canvas placeholder ]
+                </div>
+              </>
+            ) : (
+              <button
+                type="button"
+                aria-expanded={isGraphOpen}
+                data-focus-target="knowledge-graph-canvas"
+                data-focus-target-order="1"
+                onClick={(event) => {
+                  event.currentTarget.focus();
+                  setOpenedGeneration(isGraphOpen ? null : backendGeneration);
+                }}
+                className="rounded border border-foreground/20 bg-background px-3 py-1.5 text-xs text-foreground/80 hover:text-accent hover:border-accent focus:outline-none focus:ring-1 focus:ring-accent font-serif"
+              >
+                {isGraphOpen ? "Close concept graph" : "Open concept graph"}
+              </button>
+            )}
           </div>
+          {isGraphOpen && (
+            <ConceptGraphWorkspace
+              conceptApi={signedInBackend.conceptApi}
+              neighborhoodApi={signedInBackend.neighborhoodApi}
+              learnerApi={signedInBackend.learnerApi}
+            />
+          )}
         </section>
       </main>
 
