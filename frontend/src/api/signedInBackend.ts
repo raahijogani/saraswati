@@ -3,6 +3,7 @@ import { createAuthApi, type AuthApi, type AuthSession, type AuthPrincipal } fro
 import { createGraphApi, type GraphApi } from './graph';
 import { createGraphNeighborhoodApi, type GraphNeighborhoodApi } from './graphNeighborhood';
 import { createLearnerApi, type LearnerApi } from './learner';
+import { createLessonPlanApi, type LessonPlanApi } from './lessonPlans';
 
 export interface SignedInBackendOptions {
   readonly fetch?: typeof globalThis.fetch;
@@ -15,6 +16,7 @@ export interface SignedInBackend {
   readonly conceptApi: GraphApi;
   readonly neighborhoodApi: GraphNeighborhoodApi;
   readonly learnerApi: LearnerApi;
+  readonly lessonPlanApi: LessonPlanApi;
   readonly auth: Readonly<Pick<AuthApi, 'me' | 'logout'>>;
   clearAccess(): void;
 }
@@ -61,6 +63,7 @@ export function createSignedInBackend(
     conceptApi: createGraphApi(transport),
     neighborhoodApi: createGraphNeighborhoodApi(transport),
     learnerApi: createLearnerApi(transport),
+    lessonPlanApi: createLessonPlanApi(transport),
     auth: Object.freeze({ me: authApi.me, logout: authApi.logout }),
     clearAccess: tokenHolder.clearAccess,
   });

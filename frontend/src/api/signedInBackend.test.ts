@@ -13,6 +13,10 @@ describe('createSignedInBackend', () => {
   const VALID_TOKEN_B = 'valid_test_access_token_with_length_greater_than_43_chars_B';
   const VALID_UUID = '123e4567-e89b-12d3-a456-426614174000';
   const VALID_USERNAME = 'valid_user-1';
+  const VALID_LESSON_PLAN_PAGE = {
+    items: [{ id: VALID_UUID, title: 'Plan 1', target_concept_id: VALID_UUID }],
+    next_cursor: null,
+  };
 
   let nowSpy: ReturnType<typeof vi.spyOn>;
 
@@ -45,6 +49,8 @@ describe('createSignedInBackend', () => {
         return Response.json({ nodes: [{ id: VALID_UUID, title: 'Concept 1' }], edges: [], truncated: false });
       if (url === `${origin}/api/v1/graph/concepts/${VALID_UUID}/learner` && method === 'GET')
         return Response.json({ concept_id: VALID_UUID, dimensions: dim });
+      if ((url === `${origin}/api/v1/lesson-plans` || url === `${origin}/api/v1/lesson-plans?limit=50`) && method === 'GET')
+        return Response.json(VALID_LESSON_PLAN_PAGE);
       if (url === `${origin}/api/v1/auth/me` && method === 'GET')
         return Response.json({ user_id: VALID_UUID, username: VALID_USERNAME });
       if (url === `${origin}/api/v1/auth/logout` && method === 'POST') return new Response(null, { status: 204 });
@@ -90,23 +96,28 @@ describe('createSignedInBackend', () => {
     expect(new Headers(call[1]?.headers).get('authorization')).toBe(`Bearer ${VALID_TOKEN_A}`);
   });
 
-  it('traces all six protected methods with exact URL, method, Authorization, and no body', async () => {
+  it('traces all seven protected methods with exact URL, method, Authorization, and no body', async () => {
     const mockFetch = createMockFetch();
     const backend = createSignedInBackend(VALID_ORIGIN_A, createValidSession(), { fetch: mockFetch });
+    const signal = new AbortController().signal;
 
-    const calls: [() => Promise<unknown>, string, string][] = [
+    const calls: [() => Promise<unknown>, string, string, unknown?][] = [
       [() => backend.conceptApi.listConcepts(), 'GET', `${VALID_ORIGIN_A}/api/v1/graph/concepts`],
       [() => backend.conceptApi.getConcept(VALID_UUID), 'GET', `${VALID_ORIGIN_A}/api/v1/graph/concepts/${VALID_UUID}`],
       [() => backend.neighborhoodApi.getNeighborhood(VALID_UUID), 'GET', `${VALID_ORIGIN_A}/api/v1/graph/concepts/${VALID_UUID}/neighborhood`],
       [() => backend.learnerApi.getQualitative(VALID_UUID), 'GET', `${VALID_ORIGIN_A}/api/v1/graph/concepts/${VALID_UUID}/learner`],
+      [() => backend.lessonPlanApi.listLessonPlans({ limit: 50 }, signal), 'GET', `${VALID_ORIGIN_A}/api/v1/lesson-plans?limit=50`, VALID_LESSON_PLAN_PAGE],
       // Server logout does not clear the local token. The lifecycle caller does that separately.
       [() => backend.auth.logout(), 'POST', `${VALID_ORIGIN_A}/api/v1/auth/logout`],
       [() => backend.auth.me(), 'GET', `${VALID_ORIGIN_A}/api/v1/auth/me`],
     ];
 
     for (let i = 0; i < calls.length; i++) {
-      const [execute, expectedMethod, expectedUrl] = calls[i];
-      await execute();
+      const [execute, expectedMethod, expectedUrl, expectedResult] = calls[i];
+      const result = await execute();
+      if (expectedResult !== undefined) {
+        expect(result).toEqual(expectedResult);
+      }
       const call = mockFetch.mock.calls[i];
       expect(mockFetch).toHaveBeenCalledTimes(i + 1);
       const [url, init] = call;
@@ -133,9 +144,13 @@ describe('createSignedInBackend', () => {
 
     handleA.clearAccess();
     await expectUnauthorized(handleA.auth.me());
+    await expectUnauthorized(handleA.lessonPlanApi.listLessonPlans());
     expect(mockFetchA).toHaveBeenCalledTimes(1);
     await handleB.auth.me();
-    expect(mockFetchB).toHaveBeenCalledTimes(2);
+    await handleB.lessonPlanApi.listLessonPlans();
+    expect(mockFetchB).toHaveBeenCalledTimes(3);
+    const callB3 = mockFetchB.mock.calls[2];
+    expect(callB3 && new Headers(callB3[1]?.headers).get('authorization')).toBe(`Bearer ${VALID_TOKEN_B}`);
   });
 
   it('operates at expiry minus one, latches at expiry equality, and prevents clock rollback resurrection', async () => {
@@ -148,10 +163,12 @@ describe('createSignedInBackend', () => {
 
     nowSpy.mockReturnValue(EXPIRES_AT_MS);
     await expectUnauthorized(backend.auth.me());
+    await expectUnauthorized(backend.lessonPlanApi.listLessonPlans());
     expect(mockFetch).toHaveBeenCalledTimes(1);
 
     nowSpy.mockReturnValue(EXPIRES_AT_MS - 10_000);
     await expectUnauthorized(backend.auth.me());
+    await expectUnauthorized(backend.lessonPlanApi.listLessonPlans());
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 
@@ -161,6 +178,7 @@ describe('createSignedInBackend', () => {
     const backend = createSignedInBackend(VALID_ORIGIN_A, createValidSession(), { fetch: mockFetch });
     nowSpy.mockReturnValue(EXPIRES_AT_MS - 10_000);
     await expectUnauthorized(backend.conceptApi.listConcepts());
+    await expectUnauthorized(backend.lessonPlanApi.listLessonPlans());
     expect(mockFetch).not.toHaveBeenCalled();
   });
 });

@@ -24,6 +24,7 @@ function fakeBackend(): SignedInBackend {
     conceptApi: { listConcepts: vi.fn(), getConcept: vi.fn() },
     neighborhoodApi: { getNeighborhood: vi.fn() },
     learnerApi: { getQualitative: vi.fn() },
+    lessonPlanApi: { listLessonPlans: vi.fn() },
     auth: { me: vi.fn(), logout: vi.fn() },
     clearAccess: vi.fn(),
   };
