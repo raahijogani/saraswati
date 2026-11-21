@@ -4,6 +4,7 @@ import { CommandPalette, createScaffoldActions, useCommandShortcut } from "./com
 import { BackendAccountPanel } from "./settings/BackendAccountPanel";
 import { useBackendSession } from "./settings/useBackendSession";
 import { ConceptGraphWorkspace } from "./graph/ConceptGraphWorkspace";
+import { LessonPlanCatalogPanel } from "./lessonPlans/LessonPlanCatalogPanel";
 
 export default function App(): JSX.Element {
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
@@ -22,6 +23,25 @@ export default function App(): JSX.Element {
   const backendGeneration = useMemo(() => Symbol(), [signedInBackend]);
   const [openedGeneration, setOpenedGeneration] = useState<symbol | null>(null);
   const isGraphOpen = signedInBackend !== null && openedGeneration === backendGeneration;
+
+  const [openedCatalogGeneration, setOpenedCatalogGeneration] = useState<symbol | null>(null);
+  const isCatalogOpen = signedInBackend !== null && openedCatalogGeneration === backendGeneration;
+
+  const [selectedPlanSnapshot, setSelectedPlanSnapshot] = useState<{
+    readonly generation: symbol;
+    readonly planId: string;
+  } | null>(null);
+  const selectedPlanId =
+    signedInBackend !== null && selectedPlanSnapshot?.generation === backendGeneration
+      ? selectedPlanSnapshot.planId
+      : null;
+
+  const handleSelectPlan = useCallback(
+    (planId: string) => {
+      setSelectedPlanSnapshot({ generation: backendGeneration, planId });
+    },
+    [backendGeneration],
+  );
 
   const signOutNotice =
     signOutResult === "confirmed"
@@ -123,7 +143,9 @@ export default function App(): JSX.Element {
             </div>
           </details>
         </div>
-        <span className="text-foreground/60">Startup: No lesson plan selected</span>
+        <span className="text-foreground/60">
+          {selectedPlanId !== null ? "Lesson plan selected" : "Startup: No lesson plan selected"}
+        </span>
       </header>
       <div
         role="status"
@@ -135,33 +157,60 @@ export default function App(): JSX.Element {
 
       {/* Main Workspace: Split between Left (Lesson Plans) and Center (Knowledge Graph) */}
       <main className="flex flex-1 min-h-0 overflow-hidden">
-        {/* Left: Lesson Plans Panel Placeholder */}
+        {/* Left: Lesson Plans Panel */}
         <section
           aria-labelledby="lesson-plans-heading"
           data-focus-panel="lesson-plans"
           data-focus-panel-order="1"
           tabIndex={0}
-          className="w-72 shrink-0 border-r border-foreground/20 p-4 flex flex-col justify-between focus:outline-none focus:ring-1 focus:ring-accent"
+          className={`w-72 shrink-0 border-r border-foreground/20 p-4 flex flex-col focus:outline-none focus:ring-1 focus:ring-accent ${
+            isCatalogOpen ? "gap-4 overflow-y-auto" : signedInBackend === null ? "justify-between" : "gap-3"
+          }`}
         >
-          <div>
+          <div className={signedInBackend === null ? "" : "flex flex-wrap items-center justify-between gap-2"}>
             <h2
               id="lesson-plans-heading"
-              className="text-xs uppercase tracking-widest text-accent font-bold mb-3"
+              className={`text-xs uppercase tracking-widest text-accent font-bold ${signedInBackend === null ? "mb-3" : ""}`}
             >
               Lesson Plans
             </h2>
-            <div
-              tabIndex={0}
-              data-focus-target="lesson-plans-placeholder"
-              data-focus-target-order="1"
-              className="border border-dashed border-foreground/20 p-3 rounded text-xs text-foreground/60 focus:outline-none focus:ring-1 focus:ring-accent"
-            >
-              No lesson plans yet. Request a topic below to begin.
+            {signedInBackend === null ? (
+              <div
+                tabIndex={0}
+                data-focus-target="lesson-plans-placeholder"
+                data-focus-target-order="1"
+                className="border border-dashed border-foreground/20 p-3 rounded text-xs text-foreground/60 focus:outline-none focus:ring-1 focus:ring-accent"
+              >
+                No lesson plans yet. Request a topic below to begin.
+              </div>
+            ) : (
+                <button
+                  type="button"
+                  aria-expanded={isCatalogOpen}
+                  data-focus-target="lesson-plans-placeholder"
+                  data-focus-target-order="1"
+                  onClick={(event) => {
+                    event.currentTarget.focus();
+                    setOpenedCatalogGeneration(isCatalogOpen ? null : backendGeneration);
+                  }}
+                  className="rounded border border-foreground/20 bg-background px-3 py-1.5 text-xs text-foreground/80 hover:text-accent hover:border-accent focus:outline-none focus:ring-1 focus:ring-accent font-serif"
+                >
+                  {isCatalogOpen ? "Close lesson plans" : "Open lesson plans"}
+                </button>
+            )}
+          </div>
+          {signedInBackend === null && (
+            <div className="text-[11px] text-foreground/40 font-mono">
+              Empty placeholder
             </div>
-          </div>
-          <div className="text-[11px] text-foreground/40 font-mono">
-            Empty placeholder
-          </div>
+          )}
+          {isCatalogOpen && (
+            <LessonPlanCatalogPanel
+              api={signedInBackend.lessonPlanApi}
+              selectedPlanId={selectedPlanId}
+              onSelectPlan={handleSelectPlan}
+            />
+          )}
         </section>
 
         {/* Center: Knowledge Graph Overview Placeholder */}
