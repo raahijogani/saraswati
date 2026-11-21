@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, assert } from 'vitest';
 import {
   createGraphNeighborhoodApi,
   type GraphNeighborhoodApi,
@@ -21,7 +21,7 @@ describe('GraphNeighborhoodApi', () => {
   const EDGE_2_ID = '00000000-0000-4000-8000-000000000002';
 
   let mockTransport: ApiTransport;
-  let requestMock: ReturnType<typeof vi.fn>;
+  let requestMock: ReturnType<typeof vi.fn<ApiTransport['request']>>;
   let api: GraphNeighborhoodApi;
 
   const createValidResponse = (overrides?: Partial<GraphNeighborhood>): GraphNeighborhood => ({
@@ -43,7 +43,7 @@ describe('GraphNeighborhoodApi', () => {
 
   beforeEach(() => {
     vi.restoreAllMocks();
-    requestMock = vi.fn();
+    requestMock = vi.fn<ApiTransport['request']>();
     mockTransport = {
       request: requestMock,
     };
@@ -129,7 +129,7 @@ describe('GraphNeighborhoodApi', () => {
         method: 'GET',
         auth: 'required',
       });
-      const options = requestMock.mock.calls[0][1];
+      const options = requestMock.mock.calls[0][1]!;
       expect('body' in options).toBe(false);
       expect('signal' in options).toBe(false);
 
@@ -208,7 +208,7 @@ describe('GraphNeighborhoodApi', () => {
 
       await api.getNeighborhood(ROOT_ID, undefined, controller.signal);
       expect(requestMock).toHaveBeenCalledTimes(1);
-      const options = requestMock.mock.calls[0][1];
+      const options = requestMock.mock.calls[0][1]!;
       expect(options.signal).toBe(controller.signal);
     });
 
@@ -216,7 +216,7 @@ describe('GraphNeighborhoodApi', () => {
       requestMock.mockResolvedValueOnce(createValidResponse());
 
       await api.getNeighborhood(ROOT_ID, { direction: 'successors' }, undefined);
-      const options = requestMock.mock.calls[0][1];
+      const options = requestMock.mock.calls[0][1]!;
       expect('signal' in options).toBe(false);
     });
 
@@ -225,6 +225,7 @@ describe('GraphNeighborhoodApi', () => {
 
       await api.getNeighborhood(ROOT_ID, { direction: 'successors', max_depth: 2 });
       const [path, options] = requestMock.mock.calls[0];
+      assert(options);
       expect(path).not.toContain('token');
       expect(path).not.toContain('auth');
       expect(path).not.toContain('bearer');
