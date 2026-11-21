@@ -1,0 +1,921 @@
+//! Inter-Process Communication (IPC) bridge for native backend requests.
+//!
+//! Exposes the single narrow Tauri command `backend_request` which accepts
+//! a raw `tauri::ipc::Request<'_>` to prevent macro argument deserialization errors
+//! from echoing sensitive inputs. All parsing, validation, origin checks, and
+//! authentication pairing are verified defensively before network execution.
+
+use serde::{Deserialize, Serialize};
+
+use crate::backend_http::{BackendHttpAuth, BackendHttpClient, BackendHttpError};
+use crate::backend_operation::{BackendOperation, Direction, EdgeType, NeighborhoodQuery};
+use crate::backend_origin::BackendOrigin;
+
+/// Managed client state held by the Tauri application.
+pub(crate) type BackendClientState = Result<BackendHttpClient, BackendHttpError>;
+
+/// Strict DTO for the top-level IPC payload.
+///
+/// Disallows all unknown fields and borrows string slices directly from the
+/// parsed JSON `Value` to prevent copying or materializing untrusted inputs.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BackendIpcRequestDto<'a> {
+    origin: &'a str,
+    operation: OperationDto<'a>,
+    auth: AuthDto<'a>,
+}
+
+/// Allowed operation variants matching the 9 backend operations.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum OperationDto<'a> {
+    Health {},
+    Login {},
+    Me {},
+    Logout {},
+    ConceptCatalog {
+        #[serde(default)]
+        limit: Option<u16>,
+        #[serde(default)]
+        cursor: Option<&'a str>,
+    },
+    ConceptDetail {
+        id: &'a str,
+    },
+    ConceptNeighborhood {
+        id: &'a str,
+        #[serde(default)]
+        direction: Option<DirectionDto>,
+        #[serde(default)]
+        edge_types: Option<Vec<EdgeTypeDto>>,
+        #[serde(default)]
+        max_depth: Option<u8>,
+        #[serde(default)]
+        max_nodes: Option<u16>,
+        #[serde(default)]
+        max_edges: Option<u16>,
+    },
+    LearnerDimensions {
+        id: &'a str,
+    },
+    LessonPlanCatalog {
+        #[serde(default)]
+        limit: Option<u16>,
+        #[serde(default)]
+        cursor: Option<&'a str>,
+    },
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum DirectionDto {
+    Predecessors,
+    Successors,
+}
+
+impl From<DirectionDto> for Direction {
+    fn from(dto: DirectionDto) -> Self {
+        match dto {
+            DirectionDto::Predecessors => Direction::Predecessors,
+            DirectionDto::Successors => Direction::Successors,
+        }
+    }
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum EdgeTypeDto {
+    PrerequisiteOf,
+    Implies,
+    DerivedFrom,
+    Generalizes,
+    AnalogousTo,
+    AppliedIn,
+}
+
+impl From<EdgeTypeDto> for EdgeType {
+    fn from(dto: EdgeTypeDto) -> Self {
+        match dto {
+            EdgeTypeDto::PrerequisiteOf => EdgeType::PrerequisiteOf,
+            EdgeTypeDto::Implies => EdgeType::Implies,
+            EdgeTypeDto::DerivedFrom => EdgeType::DerivedFrom,
+            EdgeTypeDto::Generalizes => EdgeType::Generalizes,
+            EdgeTypeDto::AnalogousTo => EdgeType::AnalogousTo,
+            EdgeTypeDto::AppliedIn => EdgeType::AppliedIn,
+        }
+    }
+}
+
+/// Strict authentication DTO.
+///
+/// Intentionally does not derive `Serialize`, `Debug`, or `Clone` to prevent
+/// credentials from ever being formatted or serialized.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum AuthDto<'a> {
+    None {},
+    Login {
+        username: &'a str,
+        password: &'a str,
+    },
+    Bearer {
+        token: &'a str,
+    },
+}
+
+impl<'a> AuthDto<'a> {
+    fn into_backend_auth(self) -> BackendHttpAuth<'a> {
+        match self {
+            Self::None {} => BackendHttpAuth::None,
+            Self::Login { username, password } => BackendHttpAuth::Login { username, password },
+            Self::Bearer { token } => BackendHttpAuth::Bearer(token),
+        }
+    }
+}
+
+/// Structured IPC error response rejected to the frontend.
+///
+/// Always exposes explicit null for absent metadata (`status`, `retry_after_seconds`).
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub(crate) struct BackendIpcError {
+    pub(crate) code: &'static str,
+    pub(crate) status: Option<u16>,
+    pub(crate) retry_after_seconds: Option<u16>,
+}
+
+impl BackendIpcError {
+    pub(crate) const fn invalid_request() -> Self {
+        Self {
+            code: "invalid_request",
+            status: None,
+            retry_after_seconds: None,
+        }
+    }
+
+    pub(crate) const fn client_unavailable() -> Self {
+        Self {
+            code: "client_unavailable",
+            status: None,
+            retry_after_seconds: None,
+        }
+    }
+
+    pub(crate) const fn timeout() -> Self {
+        Self {
+            code: "timeout",
+            status: None,
+            retry_after_seconds: None,
+        }
+    }
+
+    pub(crate) const fn network() -> Self {
+        Self {
+            code: "network",
+            status: None,
+            retry_after_seconds: None,
+        }
+    }
+
+    pub(crate) const fn protocol() -> Self {
+        Self {
+            code: "protocol",
+            status: None,
+            retry_after_seconds: None,
+        }
+    }
+
+    pub(crate) const fn unauthorized() -> Self {
+        Self {
+            code: "unauthorized",
+            status: Some(401),
+            retry_after_seconds: None,
+        }
+    }
+
+    pub(crate) const fn rate_limited(retry_after_seconds: Option<u16>) -> Self {
+        Self {
+            code: "rate_limited",
+            status: Some(429),
+            retry_after_seconds,
+        }
+    }
+
+    pub(crate) const fn unavailable() -> Self {
+        Self {
+            code: "unavailable",
+            status: Some(503),
+            retry_after_seconds: None,
+        }
+    }
+
+    pub(crate) const fn http_status(status: u16) -> Self {
+        Self {
+            code: "http_status",
+            status: Some(status),
+            retry_after_seconds: None,
+        }
+    }
+}
+
+impl std::fmt::Display for BackendIpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "backend ipc error: {}", self.code)
+    }
+}
+
+impl std::error::Error for BackendIpcError {}
+
+impl From<BackendHttpError> for BackendIpcError {
+    fn from(err: BackendHttpError) -> Self {
+        match err {
+            BackendHttpError::InvalidRequest => Self::invalid_request(),
+            BackendHttpError::ClientUnavailable => Self::client_unavailable(),
+            BackendHttpError::Timeout => Self::timeout(),
+            BackendHttpError::Network => Self::network(),
+            BackendHttpError::Protocol => Self::protocol(),
+            BackendHttpError::Unauthorized => Self::unauthorized(),
+            BackendHttpError::RateLimited(retry) => Self::rate_limited(retry),
+            BackendHttpError::Unavailable => Self::unavailable(),
+            BackendHttpError::HttpStatus(code) => Self::http_status(code),
+        }
+    }
+}
+
+/// Structured successful IPC response returned to the frontend.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum BackendIpcResponse {
+    Json { value: serde_json::Value },
+    NoContent,
+}
+
+/// Validate field bounds on the borrowed `serde_json::Value` before copying or materializing.
+fn validate_value_bounds(val: &serde_json::Value) -> Result<(), BackendIpcError> {
+    if let Some(origin) = val.get("origin").and_then(|v| v.as_str()) {
+        if origin.len() > 2048 {
+            return Err(BackendIpcError::invalid_request());
+        }
+    }
+    if let Some(op) = val.get("operation").and_then(|v| v.as_object()) {
+        if let Some(id) = op.get("id").and_then(|v| v.as_str()) {
+            if id.len() > 36 {
+                return Err(BackendIpcError::invalid_request());
+            }
+        }
+        if let Some(cursor) = op.get("cursor").and_then(|v| v.as_str()) {
+            if cursor.len() > 25 {
+                return Err(BackendIpcError::invalid_request());
+            }
+        }
+        if let Some(arr) = op.get("edge_types").and_then(|v| v.as_array()) {
+            if arr.len() > 6 {
+                return Err(BackendIpcError::invalid_request());
+            }
+        }
+    }
+    if let Some(auth) = val.get("auth").and_then(|v| v.as_object()) {
+        if let Some(username) = auth.get("username").and_then(|v| v.as_str()) {
+            if username.len() > 64 {
+                return Err(BackendIpcError::invalid_request());
+            }
+        }
+        if let Some(password) = auth.get("password").and_then(|v| v.as_str()) {
+            if password.len() > 1024 {
+                return Err(BackendIpcError::invalid_request());
+            }
+        }
+        if let Some(token) = auth.get("token").and_then(|v| v.as_str()) {
+            if token.len() > 128 {
+                return Err(BackendIpcError::invalid_request());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Core request processing logic taking a borrowed `InvokeBody` and `BackendHttpClient`.
+pub(crate) async fn handle_backend_request(
+    body: &tauri::ipc::InvokeBody,
+    client: &BackendHttpClient,
+) -> Result<BackendIpcResponse, BackendIpcError> {
+    let val = match body {
+        tauri::ipc::InvokeBody::Json(val) => val,
+        tauri::ipc::InvokeBody::Raw(_) => return Err(BackendIpcError::invalid_request()),
+    };
+
+    if !val.is_object() {
+        return Err(BackendIpcError::invalid_request());
+    }
+
+    validate_value_bounds(val)?;
+
+    let req_dto =
+        BackendIpcRequestDto::deserialize(val).map_err(|_| BackendIpcError::invalid_request())?;
+
+    let origin =
+        BackendOrigin::parse(req_dto.origin).map_err(|_| BackendIpcError::invalid_request())?;
+
+    let edge_types_mapped: Option<Vec<EdgeType>> = match &req_dto.operation {
+        OperationDto::ConceptNeighborhood { edge_types, .. } => edge_types
+            .as_ref()
+            .map(|vec| vec.iter().copied().map(Into::into).collect()),
+        _ => None,
+    };
+
+    let operation = match req_dto.operation {
+        OperationDto::Health {} => BackendOperation::Health,
+        OperationDto::Login {} => BackendOperation::Login,
+        OperationDto::Me {} => BackendOperation::Me,
+        OperationDto::Logout {} => BackendOperation::Logout,
+        OperationDto::ConceptCatalog { limit, cursor } => {
+            BackendOperation::ConceptCatalog { limit, cursor }
+        }
+        OperationDto::ConceptDetail { id } => BackendOperation::ConceptDetail { id },
+        OperationDto::ConceptNeighborhood {
+            id,
+            direction,
+            max_depth,
+            max_nodes,
+            max_edges,
+            ..
+        } => {
+            let query = NeighborhoodQuery {
+                direction: direction.map(Into::into),
+                edge_types: edge_types_mapped.as_deref(),
+                max_depth,
+                max_nodes,
+                max_edges,
+            };
+            BackendOperation::ConceptNeighborhood { id, query }
+        }
+        OperationDto::LearnerDimensions { id } => BackendOperation::LearnerDimensions { id },
+        OperationDto::LessonPlanCatalog { limit, cursor } => {
+            BackendOperation::LessonPlanCatalog { limit, cursor }
+        }
+    };
+
+    let auth = req_dto.auth.into_backend_auth();
+
+    let res = client
+        .execute(&origin, &operation, auth)
+        .await
+        .map_err(BackendIpcError::from)?;
+
+    let response = match res {
+        Some(val) => BackendIpcResponse::Json { value: val },
+        None => BackendIpcResponse::NoContent,
+    };
+
+    Ok(response)
+}
+
+/// The sole exposed Tauri command for backend communication.
+#[tauri::command]
+pub(crate) async fn backend_request(
+    request: tauri::ipc::Request<'_>,
+    state: tauri::State<'_, BackendClientState>,
+) -> Result<BackendIpcResponse, BackendIpcError> {
+    let client = match state.inner() {
+        Ok(client) => client,
+        Err(_) => return Err(BackendIpcError::client_unavailable()),
+    };
+    handle_backend_request(request.body(), client).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VALID_UUID: &str = "018f3a5b-7c8d-7e9f-8a1b-2c3d4e5f6a7b";
+    const VALID_CURSOR: &str = "v1.AAAAAAAAAAAAAAAAAAAAAA";
+    const VALID_ORIGIN: &str = "http://localhost:8000";
+    const VALID_TOKEN: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP123";
+
+    #[test]
+    fn test_exact_all_nine_operations_accepted() {
+        let cases = vec![
+            (
+                serde_json::json!({
+                    "origin": VALID_ORIGIN,
+                    "operation": { "kind": "health" },
+                    "auth": { "kind": "none" }
+                }),
+                true,
+            ),
+            (
+                serde_json::json!({
+                    "origin": VALID_ORIGIN,
+                    "operation": { "kind": "login" },
+                    "auth": { "kind": "login", "username": "valid_user", "password": "valid_password_123" }
+                }),
+                true,
+            ),
+            (
+                serde_json::json!({
+                    "origin": VALID_ORIGIN,
+                    "operation": { "kind": "me" },
+                    "auth": { "kind": "bearer", "token": VALID_TOKEN }
+                }),
+                true,
+            ),
+            (
+                serde_json::json!({
+                    "origin": VALID_ORIGIN,
+                    "operation": { "kind": "logout" },
+                    "auth": { "kind": "bearer", "token": VALID_TOKEN }
+                }),
+                true,
+            ),
+            (
+                serde_json::json!({
+                    "origin": VALID_ORIGIN,
+                    "operation": { "kind": "concept_catalog", "limit": 50, "cursor": VALID_CURSOR },
+                    "auth": { "kind": "bearer", "token": VALID_TOKEN }
+                }),
+                true,
+            ),
+            (
+                serde_json::json!({
+                    "origin": VALID_ORIGIN,
+                    "operation": { "kind": "concept_catalog", "limit": null, "cursor": null },
+                    "auth": { "kind": "bearer", "token": VALID_TOKEN }
+                }),
+                true,
+            ),
+            (
+                serde_json::json!({
+                    "origin": VALID_ORIGIN,
+                    "operation": { "kind": "concept_detail", "id": VALID_UUID },
+                    "auth": { "kind": "bearer", "token": VALID_TOKEN }
+                }),
+                true,
+            ),
+            (
+                serde_json::json!({
+                    "origin": VALID_ORIGIN,
+                    "operation": {
+                        "kind": "concept_neighborhood",
+                        "id": VALID_UUID,
+                        "direction": "successors",
+                        "edge_types": ["prerequisite_of", "implies"],
+                        "max_depth": 3,
+                        "max_nodes": 20,
+                        "max_edges": 50
+                    },
+                    "auth": { "kind": "bearer", "token": VALID_TOKEN }
+                }),
+                true,
+            ),
+            (
+                serde_json::json!({
+                    "origin": VALID_ORIGIN,
+                    "operation": { "kind": "learner_dimensions", "id": VALID_UUID },
+                    "auth": { "kind": "bearer", "token": VALID_TOKEN }
+                }),
+                true,
+            ),
+            (
+                serde_json::json!({
+                    "origin": VALID_ORIGIN,
+                    "operation": { "kind": "lesson_plan_catalog" },
+                    "auth": { "kind": "bearer", "token": VALID_TOKEN }
+                }),
+                true,
+            ),
+        ];
+
+        for (val, expected_ok) in cases {
+            assert!(val.is_object());
+            assert!(validate_value_bounds(&val).is_ok());
+            let parsed = BackendIpcRequestDto::deserialize(&val);
+            assert_eq!(parsed.is_ok(), expected_ok, "failed on: {val:?}");
+        }
+    }
+
+    #[test]
+    fn test_closed_field_sets_rejects_extra_fields() {
+        let extra_field_cases = vec![
+            // extra top-level field
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "health" },
+                "auth": { "kind": "none" },
+                "extra": 123
+            }),
+            // extra field in health operation
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "health", "unexpected": true },
+                "auth": { "kind": "none" }
+            }),
+            // extra field in concept_detail
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "concept_detail", "id": VALID_UUID, "extra": "forbidden" },
+                "auth": { "kind": "bearer", "token": VALID_TOKEN }
+            }),
+            // extra field in auth none
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "health" },
+                "auth": { "kind": "none", "token": "not_allowed" }
+            }),
+            // extra field in auth bearer
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "me" },
+                "auth": { "kind": "bearer", "token": VALID_TOKEN, "extra": 42 }
+            }),
+            // extra field in auth login
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "login" },
+                "auth": { "kind": "login", "username": "user", "password": "password12345", "role": "admin" }
+            }),
+        ];
+
+        for val in extra_field_cases {
+            let res = BackendIpcRequestDto::deserialize(&val);
+            assert!(res.is_err(), "expected error for extra fields in: {val:?}");
+        }
+    }
+
+    #[test]
+    fn test_missing_required_fields_rejected() {
+        let missing_cases = vec![
+            serde_json::json!({
+                "operation": { "kind": "health" },
+                "auth": { "kind": "none" }
+            }),
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "auth": { "kind": "none" }
+            }),
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "health" }
+            }),
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "concept_detail" },
+                "auth": { "kind": "bearer", "token": VALID_TOKEN }
+            }),
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "me" },
+                "auth": { "kind": "bearer" }
+            }),
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "login" },
+                "auth": { "kind": "login", "username": "user" }
+            }),
+        ];
+
+        for val in missing_cases {
+            let res = BackendIpcRequestDto::deserialize(&val);
+            assert!(res.is_err(), "expected error for missing field in: {val:?}");
+        }
+    }
+
+    #[test]
+    fn test_malformed_and_coercion_rejected() {
+        let invalid_cases = vec![
+            // string where number expected
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "concept_catalog", "limit": "50" },
+                "auth": { "kind": "bearer", "token": VALID_TOKEN }
+            }),
+            // number where string expected
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "concept_detail", "id": 12345 },
+                "auth": { "kind": "bearer", "token": VALID_TOKEN }
+            }),
+            // invalid direction variant
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "concept_neighborhood", "id": VALID_UUID, "direction": "sideways" },
+                "auth": { "kind": "bearer", "token": VALID_TOKEN }
+            }),
+            // invalid edge type variant
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "concept_neighborhood", "id": VALID_UUID, "edge_types": ["unknown_edge"] },
+                "auth": { "kind": "bearer", "token": VALID_TOKEN }
+            }),
+            // invalid operation kind
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "unknown_operation" },
+                "auth": { "kind": "none" }
+            }),
+            // invalid auth kind
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "health" },
+                "auth": { "kind": "basic", "username": "a", "password": "b" }
+            }),
+        ];
+
+        for val in invalid_cases {
+            let res = BackendIpcRequestDto::deserialize(&val);
+            assert!(
+                res.is_err(),
+                "expected error for malformed payload: {val:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_oversized_bounds_rejected_before_materializing() {
+        let oversized_origin = format!("http://localhost:8000/{}", "a".repeat(2048));
+        let val_origin = serde_json::json!({
+            "origin": oversized_origin,
+            "operation": { "kind": "health" },
+            "auth": { "kind": "none" }
+        });
+        assert!(validate_value_bounds(&val_origin).is_err());
+
+        let oversized_id = format!("{VALID_UUID}extra");
+        let val_id = serde_json::json!({
+            "origin": VALID_ORIGIN,
+            "operation": { "kind": "concept_detail", "id": oversized_id },
+            "auth": { "kind": "bearer", "token": VALID_TOKEN }
+        });
+        assert!(validate_value_bounds(&val_id).is_err());
+
+        let oversized_cursor = format!("{VALID_CURSOR}extra");
+        let val_cursor = serde_json::json!({
+            "origin": VALID_ORIGIN,
+            "operation": { "kind": "concept_catalog", "cursor": oversized_cursor },
+            "auth": { "kind": "bearer", "token": VALID_TOKEN }
+        });
+        assert!(validate_value_bounds(&val_cursor).is_err());
+
+        let val_edges = serde_json::json!({
+            "origin": VALID_ORIGIN,
+            "operation": {
+                "kind": "concept_neighborhood",
+                "id": VALID_UUID,
+                "edge_types": [
+                    "prerequisite_of",
+                    "implies",
+                    "derived_from",
+                    "generalizes",
+                    "analogous_to",
+                    "applied_in",
+                    "prerequisite_of"
+                ]
+            },
+            "auth": { "kind": "bearer", "token": VALID_TOKEN }
+        });
+        assert!(validate_value_bounds(&val_edges).is_err());
+    }
+
+    #[tokio::test]
+    async fn test_secret_canaries_never_echoed_in_errors() {
+        let client = BackendHttpClient::new().unwrap();
+        let canary = "SECRET_CANARY_VALUE_XYZ_987";
+
+        let cases = vec![
+            // canary in unknown field
+            tauri::ipc::InvokeBody::Json(serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "health" },
+                "auth": { "kind": "none" },
+                "canary_field": canary
+            })),
+            // canary in invalid origin
+            tauri::ipc::InvokeBody::Json(serde_json::json!({
+                "origin": format!("https://{canary}@invalid-origin.com"),
+                "operation": { "kind": "health" },
+                "auth": { "kind": "none" }
+            })),
+            // canary in invalid credentials
+            tauri::ipc::InvokeBody::Json(serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "login" },
+                "auth": { "kind": "login", "username": "ab", "password": canary }
+            })),
+            // raw bytes body
+            tauri::ipc::InvokeBody::Raw(canary.as_bytes().to_vec()),
+        ];
+
+        for body in cases {
+            let err = handle_backend_request(&body, &client).await.unwrap_err();
+            assert_eq!(err, BackendIpcError::invalid_request());
+            let json_str = serde_json::to_string(&err).unwrap();
+            let display_str = err.to_string();
+            let debug_str = format!("{err:?}");
+
+            assert!(
+                !json_str.contains(canary),
+                "JSON string echoed canary: {json_str}"
+            );
+            assert!(
+                !display_str.contains(canary),
+                "Display echoed canary: {display_str}"
+            );
+            assert!(
+                !debug_str.contains(canary),
+                "Debug echoed canary: {debug_str}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_operation_auth_pairing_fails_before_network() {
+        let client = BackendHttpClient::new().unwrap();
+
+        let mismatched_pairs = vec![
+            // health requires none, bearer given
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "health" },
+                "auth": { "kind": "bearer", "token": VALID_TOKEN }
+            }),
+            // login requires login auth, none given
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "login" },
+                "auth": { "kind": "none" }
+            }),
+            // me requires bearer, none given
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "me" },
+                "auth": { "kind": "none" }
+            }),
+            // logout requires bearer, none given
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "logout" },
+                "auth": { "kind": "none" }
+            }),
+            // concept_catalog requires bearer, login given
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "concept_catalog" },
+                "auth": { "kind": "login", "username": "valid_user", "password": "valid_password_123" }
+            }),
+        ];
+
+        for val in mismatched_pairs {
+            let body = tauri::ipc::InvokeBody::Json(val);
+            let res = handle_backend_request(&body, &client).await;
+            assert_eq!(
+                res.err(),
+                Some(BackendIpcError::invalid_request()),
+                "mismatched pair did not fail locally with invalid_request"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_typed_requests_reach_only_the_expected_loopback_routes() {
+        use std::time::Duration;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let mut received = Vec::new();
+            for response in [
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnull",
+                "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n",
+            ] {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut stream = BufReader::new(stream);
+                let mut headers = Vec::new();
+                loop {
+                    let mut line = String::new();
+                    assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    headers.push(line.trim_end_matches("\r\n").to_owned());
+                }
+                received.push(headers);
+                stream.get_mut().write_all(response.as_bytes()).await.unwrap();
+            }
+            received
+        });
+        let client = BackendHttpClient::new().unwrap();
+        let health = tauri::ipc::InvokeBody::Json(serde_json::json!({
+            "origin": origin,
+            "operation": { "kind": "health" },
+            "auth": { "kind": "none" }
+        }));
+        let logout = tauri::ipc::InvokeBody::Json(serde_json::json!({
+            "origin": origin,
+            "operation": { "kind": "logout" },
+            "auth": { "kind": "bearer", "token": VALID_TOKEN }
+        }));
+        let (health_result, logout_result, requests) =
+            tokio::time::timeout(Duration::from_secs(5), async {
+                let health_result = handle_backend_request(&health, &client).await;
+                let logout_result = handle_backend_request(&logout, &client).await;
+                (health_result, logout_result, server.await.unwrap())
+            })
+            .await
+            .expect("loopback requests completed");
+        assert_eq!(
+            health_result,
+            Ok(BackendIpcResponse::Json {
+                value: serde_json::Value::Null
+            })
+        );
+        assert_eq!(logout_result, Ok(BackendIpcResponse::NoContent));
+        assert_eq!(requests[0][0], "GET /health HTTP/1.1");
+        assert_eq!(requests[1][0], "POST /api/v1/auth/logout HTTP/1.1");
+        assert!(!requests[0]
+            .iter()
+            .any(|line| line.to_ascii_lowercase().starts_with("authorization:")));
+        assert!(
+            requests[1]
+                .iter()
+                .any(|line| line
+                    .eq_ignore_ascii_case(&format!("authorization: Bearer {VALID_TOKEN}")))
+        );
+    }
+
+    #[test]
+    fn test_failure_metadata_exact_format() {
+        let cases = vec![
+            (
+                BackendIpcError::invalid_request(),
+                serde_json::json!({ "code": "invalid_request", "status": null, "retry_after_seconds": null }),
+            ),
+            (
+                BackendIpcError::client_unavailable(),
+                serde_json::json!({ "code": "client_unavailable", "status": null, "retry_after_seconds": null }),
+            ),
+            (
+                BackendIpcError::timeout(),
+                serde_json::json!({ "code": "timeout", "status": null, "retry_after_seconds": null }),
+            ),
+            (
+                BackendIpcError::network(),
+                serde_json::json!({ "code": "network", "status": null, "retry_after_seconds": null }),
+            ),
+            (
+                BackendIpcError::protocol(),
+                serde_json::json!({ "code": "protocol", "status": null, "retry_after_seconds": null }),
+            ),
+            (
+                BackendIpcError::unauthorized(),
+                serde_json::json!({ "code": "unauthorized", "status": 401, "retry_after_seconds": null }),
+            ),
+            (
+                BackendIpcError::rate_limited(Some(120)),
+                serde_json::json!({ "code": "rate_limited", "status": 429, "retry_after_seconds": 120 }),
+            ),
+            (
+                BackendIpcError::rate_limited(None),
+                serde_json::json!({ "code": "rate_limited", "status": 429, "retry_after_seconds": null }),
+            ),
+            (
+                BackendIpcError::unavailable(),
+                serde_json::json!({ "code": "unavailable", "status": 503, "retry_after_seconds": null }),
+            ),
+            (
+                BackendIpcError::http_status(404),
+                serde_json::json!({ "code": "http_status", "status": 404, "retry_after_seconds": null }),
+            ),
+        ];
+
+        for (err, expected_json) in cases {
+            let serialized = serde_json::to_value(&err).unwrap();
+            assert_eq!(serialized, expected_json);
+        }
+    }
+
+    #[test]
+    fn test_json_null_vs_no_content_serialization() {
+        let json_null = BackendIpcResponse::Json {
+            value: serde_json::Value::Null,
+        };
+        assert_eq!(
+            serde_json::to_value(&json_null).unwrap(),
+            serde_json::json!({ "kind": "json", "value": null })
+        );
+
+        let json_val = BackendIpcResponse::Json {
+            value: serde_json::json!({ "authenticated": true }),
+        };
+        assert_eq!(
+            serde_json::to_value(&json_val).unwrap(),
+            serde_json::json!({ "kind": "json", "value": { "authenticated": true } })
+        );
+
+        let no_content = BackendIpcResponse::NoContent;
+        assert_eq!(
+            serde_json::to_value(&no_content).unwrap(),
+            serde_json::json!({ "kind": "no_content" })
+        );
+    }
+}
