@@ -421,6 +421,84 @@
         ],
         "title": "LearnerQualitativeResponse",
         "type": "object"
+      },
+      "LessonPlanErrorResponse": {
+        "additionalProperties": false,
+        "description": "Structured error response for lesson plan read endpoints.",
+        "properties": {
+          "detail": {
+            "enum": [
+              "Invalid lesson-plan request",
+              "Authentication required",
+              "Lesson plans unavailable",
+              "Authentication unavailable"
+            ],
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "LessonPlanErrorResponse",
+        "type": "object"
+      },
+      "LessonPlanPageResponse": {
+        "additionalProperties": false,
+        "description": "Paginated collection of lightweight lesson plan summaries.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LessonPlanSummaryResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "LessonPlanPageResponse",
+        "type": "object"
+      },
+      "LessonPlanSummaryResponse": {
+        "additionalProperties": false,
+        "description": "Lightweight lesson-plan catalog projection response model.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "target_concept_id": {
+            "format": "uuid",
+            "title": "Target Concept Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "target_concept_id"
+        ],
+        "title": "LessonPlanSummaryResponse",
+        "type": "object"
       }
     }
   },
@@ -1393,6 +1471,90 @@
         "summary": "Get Concept Neighborhood",
         "tags": [
           "graph"
+        ]
+      }
+    },
+    "/api/v1/lesson-plans": {
+      "get": {
+        "operationId": "list_lesson_plans_api_v1_lesson_plans_get",
+        "parameters": [
+          {
+            "description": "Maximum number of lesson plan summaries to return.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque pagination cursor from a previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LessonPlanPageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LessonPlanErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LessonPlanErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LessonPlanErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LessonPlanErrorResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "List Lesson Plans",
+        "tags": [
+          "lesson-plans"
         ]
       }
     },

@@ -42,6 +42,9 @@ Initial foundations are implemented and locally tested:
   detail retrieval, bounded neighborhood traversal, and qualitative learner
   state reads mounted under `/api/v1/graph`. Graph mutations/writes and learner
   state write endpoints are not mounted.
+- **Lesson-plan catalog**: Authenticated, owner-scoped listing at
+  `/api/v1/lesson-plans`, returning paginated summaries (`id`, `title`,
+  `target_concept_id`).
 - **Frontend shell and graph workspace**: Minimal Tauri v2 / React desktop shell
   featuring Vim-style panel and target focus navigation, uniform hint jumps, and
   an accessible command palette styled with Computer Modern typography and the
@@ -53,8 +56,9 @@ These foundations provide structural scaffolding rather than a working learning
 application:
 - Desktop account and keyring integration, frontend-to-backend UI connectivity,
   graph write/mutation endpoints, learner state write endpoints and learner UI
-  integration, lesson planning and lesson-subgraph generation, teaching loops,
-  document uploads, and online search remain unfinished.
+  integration, lesson-plan detail and write endpoints, lesson planning and
+  lesson-subgraph generation, teaching loops, document uploads, and online
+  search remain unfinished.
 - The main desktop `App` shell displays static placeholders (including a placeholder
   graph canvas and a read-only request input) rather than the standalone graph
   workspace or an active curriculum.

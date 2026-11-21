@@ -141,6 +141,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/lesson-plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Lesson Plans */
+        get: operations["list_lesson_plans_api_v1_lesson_plans_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -380,6 +397,45 @@ export interface components {
              */
             concept_id: string;
             dimensions: components["schemas"]["LearnerDimensionsResponse"];
+        };
+        /**
+         * LessonPlanErrorResponse
+         * @description Structured error response for lesson plan read endpoints.
+         */
+        LessonPlanErrorResponse: {
+            /**
+             * Detail
+             * @enum {string}
+             */
+            detail: "Invalid lesson-plan request" | "Authentication required" | "Lesson plans unavailable" | "Authentication unavailable";
+        };
+        /**
+         * LessonPlanPageResponse
+         * @description Paginated collection of lightweight lesson plan summaries.
+         */
+        LessonPlanPageResponse: {
+            /** Items */
+            items: components["schemas"]["LessonPlanSummaryResponse"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /**
+         * LessonPlanSummaryResponse
+         * @description Lightweight lesson-plan catalog projection response model.
+         */
+        LessonPlanSummaryResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Target Concept Id
+             * Format: uuid
+             */
+            target_concept_id: string;
+            /** Title */
+            title: string;
         };
     };
     responses: never;
@@ -1182,6 +1238,67 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GraphErrorResponse"];
+                };
+            };
+        };
+    };
+    list_lesson_plans_api_v1_lesson_plans_get: {
+        parameters: {
+            query?: {
+                /** @description Maximum number of lesson plan summaries to return. */
+                limit?: number;
+                /** @description Opaque pagination cursor from a previous page. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LessonPlanPageResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LessonPlanErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LessonPlanErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LessonPlanErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LessonPlanErrorResponse"];
                 };
             };
         };
