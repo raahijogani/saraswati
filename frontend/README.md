@@ -15,7 +15,7 @@ Minimal Tauri v2 / React desktop shell with strict visual tokens and Computer Mo
   - Assets licensed under SIL Open Font License 1.1 (`src/assets/fonts/LICENSE-OFL.txt`).
 - **Capabilities & Security**:
   - Conservative Tauri v2 capability configuration without shell or filesystem plugins.
-  - Strict Content Security Policy allowing local assets and Vite dev server.
+  - Strict Content Security Policy in `index.html` and `src-tauri/tauri.conf.json`; `connect-src` allows the app's own origin and the local Vite dev addresses.
 
 ## Developer Checks
 
@@ -59,7 +59,7 @@ The frontend includes compile-time TypeScript types generated from the backend's
 - **Snapshot input**: `../backend/tests/fixtures/openapi-v1.json`
 - **Generated types**: `src/api/generated/v1.ts`
 
-The generated types describe paths, operation parameters, and request and response shapes. They do not validate runtime data or enforce authorization, and the desktop UI does not yet use them to connect to the backend.
+The generated types describe paths, operation parameters, and request and response shapes. They are used by typed API client adapters (`src/api/`) for compile-time route typings, but do not validate runtime data or enforce authorization on their own.
 
 ### Commands
 
@@ -100,15 +100,38 @@ The desktop shell implements a minimal, Vim-inspired keyboard navigation model:
 - **Native Tab navigation**: Outside the command palette, browser-native `Tab` and `Shift+Tab` remain operational and exit hint mode without restoring stale targets.
 - **Accessible modal trapping**: The Command Palette uses a Radix UI dialog (`@radix-ui/react-dialog`) that traps focus safely while open and restores focus to the prior element or trigger button upon dismissal.
 
-## Scaffold Scope and Placeholders
+## Current Mounted Desktop Functionality
 
-The standalone `ConceptGraphWorkspace` accepts graph API adapters and provides a
-paginated concept catalog, detail pane, and bounded neighborhood view. The
-Cytoscape canvas is noninteractive; native buttons in the outline let users
-select a concept. The top-level `App` still displays placeholders: it does not
-mount this workspace or connect to backend session state.
+The desktop shell (`src/App.tsx`) connects UI controls with reviewed API adapters and state machines:
 
-- **Command palette actions**: The palette currently supports navigation focus shortcuts (`Focus Lesson Plans Panel`, `Focus Knowledge Graph Panel`, and `Focus Lesson Plan Request Input`). Domain actions (`Create Request`, `Select Lesson Plan`, and `Current Lesson`) are listed but explicitly disabled pending backend API integration.
-- **Placeholder views**: The lesson plans list and knowledge graph canvas display empty placeholder states. The lesson plan request input is read-only, and the document upload input is disabled.
-- **No mock learning state**: The shell does not generate synthetic graph nodes, mock progress metrics, or fake success states, and makes no false claims about pending background loading spinners.
-- **Source verification**: Keyboard navigation, hints, palette behavior, and the standalone graph workspace components have local DOM test coverage in `src/keyboard/`, `src/commands/`, `src/graph/`, and `src/App.test.tsx`; this verifies DOM behavior under Vitest/jsdom, not native desktop GUI execution.
+- **Mounted Backend & Account Controls**:
+  - Located in the application header inside a `<details className="backend-settings">` disclosure (`BackendAccountPanel`).
+  - Users input a candidate backend origin, explicitly test liveness with **Check connection** (`GET /health`), and adopt the candidate with **Use this backend**.
+  - Sign-in (`POST /api/v1/auth/login`) and sign-out (`POST /api/v1/auth/logout`) operate through an in-memory session handle (`useBackendSession` / `createSignedInBackend`).
+  - The password field is cleared on submission. The session token is kept in memory, cleared when sign-out settles, and not sent on new calls once expiry is detected. There is no durable session persistence or OS keyring integration.
+  - Opening settings and editing the draft origin make no requests. Checking, signing in, and signing out require explicit actions.
+  - The backend supports first-account bootstrap (`/api/v1/auth/bootstrap`), but the desktop application does not expose bootstrap controls.
+- **Signed-Out State & Placeholders**:
+  - When signed out, the left panel displays a static placeholder ("No lesson plans yet. Request a topic below to begin.").
+  - The center panel displays an empty placeholder state and placeholder graph canvas ("[ Graph canvas placeholder ]").
+  - The footer contains a read-only lesson-plan request input and disabled document upload input.
+- **Signed-In Workspace Views**:
+  - When signed in, the read-only concept graph workspace (`ConceptGraphWorkspace`) and lesson-plan catalog (`LessonPlanCatalogPanel`) open explicitly and independently via toggle buttons ("Open concept graph" / "Open lesson plans"). Closing either view unmounts the workspace and retains button focus.
+  - **Concept Graph Workspace**: Fetches paginated concept summaries (`GET /api/v1/graph/concepts`). When a concept is explicitly chosen, it loads the bounded directed neighborhood (`GET /api/v1/graph/concepts/{id}/neighborhood`), concept details (`GET /api/v1/graph/concepts/{id}`), and five qualitative learner dimensions (`GET /api/v1/graph/concepts/{id}/learner`: `recognition`, `conceptual_intuition`, `formal_derivation`, `problem_solving`, `retention`) for explicit selection.
+  - **Lesson-Plan Catalog**: Displays keyset-paginated catalog summaries (`GET /api/v1/lesson-plans`). Selecting a plan is strictly local UI state (marked with a "Selected" badge and updates the header to "Lesson plan selected"). Catalog selection never starts a learning workflow and does not open the concept graph.
+  - **Lesson-Plan Subgraph**: Mounted only on the backend (`GET /api/v1/lesson-plans/{plan_id}/subgraph`); the desktop frontend does not display this subgraph, nor does it support lesson-plan write, creation, or generation.
+- **Command Palette Actions**:
+  - Navigation focus shortcuts are active (`Focus Lesson Plans Panel`, `Focus Knowledge Graph Panel`, `Focus Lesson Plan Request Input`).
+  - Domain actions (`Create Request`, `Select Lesson Plan`, `Current Lesson`) remain explicitly disabled pending learning workflow integration.
+
+## Verification Scope and Runtime Boundaries
+
+- **Test Coverage**:
+  - Host DOM unit and integration tests (Vitest/jsdom) with fake/mocked API transports cover keyboard navigation, hints, command palette, account settings, graph workspace, and lesson-plan catalog (`src/keyboard/`, `src/commands/`, `src/graph/`, `src/settings/`, `src/lessonPlans/`, `src/App.test.tsx`, `src/App.account.test.tsx`, `src/App.graph.test.tsx`, and `src/App.lessonPlans.test.tsx`).
+  - An actual browser same-origin mocked workflow has been verified.
+  - Backend API, database, and compose integration tests run separately in isolated Docker containers (`make check-api`, `make check-db`, `make check-compose`).
+- **Unverified & Runtime Limitations**:
+  - Native end-to-end execution against a separate backend is not verified.
+  - The web preview's Content Security Policy can block requests to a separate backend origin before they reach the network.
+  - The Rust operation policy (`src-tauri/src/backend_operation.rs`) validates a closed set of routes and parameters; it does not send requests.
+  - Remote deployment behind Nginx TLS, reachable only through Tailscale, remains a design target in [SPECS.md](../SPECS.md).

@@ -33,47 +33,43 @@ in understanding call for a detour.
 
 Initial foundations are implemented and locally tested:
 - **Backend and database infrastructure**: A containerized FastAPI service with
-  a health probe, PostgreSQL persistence, and Alembic migrations, tested locally
+  a `/health` probe, PostgreSQL persistence, and Alembic migrations, tested locally
   with Docker Compose.
-- **Authentication**: Backend bootstrap, login, session lookup, and logout under
-  `/api/v1/auth`, with Argon2id passwords, revocable opaque sessions, and shared
-  PostgreSQL rate limits. These routes are not yet connected to the desktop UI.
+- **Backend authentication and bootstrap**: First-account setup, login, session
+  lookup, and logout under `/api/v1/auth`, with Argon2id passwords, revocable
+  opaque sessions, and shared PostgreSQL rate limits. The backend supports
+  first-account bootstrap, but the desktop application does not expose bootstrap.
 - **Knowledge graph read slice**: Authenticated, owner-scoped concept listing,
-  detail retrieval, bounded neighborhood traversal, and qualitative learner
-  state reads mounted under `/api/v1/graph`. Graph mutations/writes and learner
-  state write endpoints are not mounted.
+  detail retrieval, bounded neighborhood traversal, and five qualitative learner
+  dimensions under `/api/v1/graph`. No graph or learner-state write endpoints are
+  mounted.
 - **Lesson-plan reads**: Authenticated, owner-scoped catalog listing at
-  `/api/v1/lesson-plans` (paginated summaries) and bounded induced subgraph
-  retrieval at `/api/v1/lesson-plans/{plan_id}/subgraph` (target concept first,
-  explicit plan members, induced directed edges, bounds `max_nodes` 1..500
-  default 100 and `max_edges` 1..2000 default 200, truncation tracking, and
-  indistinguishable 404 responses for absent or foreign plans). The endpoint
-  serves an induced graph of explicit members rather than an automatic
-  prerequisite traversal. The desktop does not display this subgraph yet.
-- **Frontend shell and graph workspace**: Minimal Tauri v2 / React desktop shell
-  featuring Vim-style panel and target focus navigation, uniform hint jumps, and
-  an accessible command palette styled with Computer Modern typography and the
-  specified palette. Includes a reusable standalone knowledge graph workspace
-  (concept catalog, detail pane, and neighborhood view) verified by DOM tests.
-  Typed API adapters and generated OpenAPI types are also available.
+  `/api/v1/lesson-plans` and bounded subgraph reads for explicit plan members.
+  The desktop does not display plan subgraphs yet; see the [API contract](backend/API.md)
+  for limits and response shapes.
+- **Desktop application shell and account controls**: Minimal Tauri v2 / React
+  desktop shell featuring Vim-style panel and target focus navigation, uniform
+  hint jumps, an accessible command palette, Computer Modern typography, and
+  strict color tokens. Desktop account controls are mounted: users explicitly
+  check and adopt a backend origin, then sign in or out with an in-memory session
+  handle. There is no OS keyring integration, no durable session storage, and
+  no implicit backend network calls on load or draft edit.
+- **Signed-in graph and lesson-plan catalog views**: When signed in, the read-only
+  concept graph and lesson-plan catalog open independently, only on user action.
+  Users can inspect concepts and their qualitative learner dimensions. Choosing a
+  lesson plan changes local selection only; it does not open the graph or start
+  a lesson. The lesson request input remains read-only.
 
-These foundations provide structural scaffolding rather than a working learning
-application:
-- Desktop account and keyring integration, frontend-to-backend UI connectivity,
-  graph write/mutation endpoints, learner state write endpoints and learner UI
-  integration, lesson-plan detail and write endpoints, lesson planning and
-  lesson-subgraph generation, teaching loops, document uploads, and online
-  search remain unfinished.
-- The main desktop `App` shell displays static placeholders (including a placeholder
-  graph canvas and a read-only request input) rather than the standalone graph
-  workspace or an active curriculum.
-- Host web unit tests, production web builds enforcing the offline OpenAPI schema
-  drift gate (`npm run build`), and Rust formatting are verified; full native
-  Tauri desktop compilation and release installers are not yet validated.
-- Remote deployment behind an Nginx TLS reverse proxy, reachable only through
-  Tailscale, is a design target per [SPECS.md](SPECS.md), not a deployment already
-  configured or tested. Initial integration targets a local Docker
-  backend and a local desktop app.
+This is a read-only workflow, not yet a working learning application. Plan
+creation and generation, teaching and assessment, document uploads, and online
+search are not integrated end to end.
+
+Verification includes DOM tests with fake network responses, a same-origin
+browser smoke test with mocked responses, and separate Docker integration tests.
+The web preview's Content Security Policy can block requests to a separate
+backend. Native transport, end-to-end native connectivity, and release packages
+are not yet verified. Remote deployment behind Nginx TLS and reachable only
+through Tailscale remains a design target in [SPECS.md](SPECS.md).
 
 ## Documentation
 
