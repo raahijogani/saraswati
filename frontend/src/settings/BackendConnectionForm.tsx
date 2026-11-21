@@ -1,12 +1,15 @@
-import { useState, useRef, useEffect, useId } from 'react';
+import { useState, useRef, useId, useMemo, useLayoutEffect } from 'react';
 import {
   probeBackendConnection,
   type BackendProbeResult,
 } from '../api/connection';
+import { normalizeBackendOrigin } from '../api/transport';
 
 export interface BackendConnectionFormProps {
   readonly initialOrigin: string;
   readonly probe?: typeof probeBackendConnection;
+  /** Synchronous handoff of a checked canonical origin; does not save a profile. */
+  readonly onUseOrigin?: (origin: string) => void;
 }
 
 const IDLE_MESSAGE = 'Check whether the backend responds.';
@@ -16,12 +19,10 @@ const CONFIGURATION_MESSAGE = 'Enter a valid backend origin.';
 const UNREACHABLE_MESSAGE = 'Backend did not respond.';
 const UNEXPECTED_MESSAGE = 'Unexpected backend response.';
 const CANCELED_MESSAGE = 'Connection check canceled.';
+const USE_FAILED_MESSAGE = 'Could not use this backend.';
 
-function resolveMessage(result: BackendProbeResult): string {
-  if (result.state === 'live') {
-    return LIVE_MESSAGE;
-  }
-  switch (result.code) {
+function failureMessage(code: Extract<BackendProbeResult, { state: 'failed' }>['code']): string {
+  switch (code) {
     case 'configuration':
       return CONFIGURATION_MESSAGE;
     case 'unreachable':
@@ -34,93 +35,170 @@ function resolveMessage(result: BackendProbeResult): string {
   }
 }
 
+interface FormSnapshot {
+  readonly token: symbol;
+  readonly isPending: boolean;
+  readonly statusMessage: string;
+  readonly candidateOrigin: string | null;
+}
+
+interface ActiveScope {
+  readonly token: symbol;
+  controller: AbortController | null;
+  latestSnapshot: FormSnapshot;
+}
+
 export function BackendConnectionForm({
   initialOrigin,
   probe = probeBackendConnection,
+  onUseOrigin,
 }: BackendConnectionFormProps): JSX.Element {
   const originInputId = useId();
   const [draft, setDraft] = useState(initialOrigin);
-  const [isPending, setIsPending] = useState(false);
-  const [statusMessage, setStatusMessage] = useState(IDLE_MESSAGE);
 
-  const activeRequestIdRef = useRef<number | null>(null);
-  const controllerRef = useRef<AbortController | null>(null);
-  const requestIdCounterRef = useRef<number>(0);
+  const scopeToken = useMemo(() => Symbol(), [probe]);
 
-  useEffect(() => {
+  const [snapshot, setSnapshot] = useState<FormSnapshot>(() => ({
+    token: scopeToken,
+    isPending: false,
+    statusMessage: IDLE_MESSAGE,
+    candidateOrigin: null,
+  }));
+
+  const activeScopeRef = useRef<ActiveScope | null>(null);
+  const hasCallbackRef = useRef(Boolean(onUseOrigin));
+
+  useLayoutEffect(() => {
+    hasCallbackRef.current = Boolean(onUseOrigin);
+  }, [onUseOrigin]);
+
+  // Render-time scope masking
+  const isCurrentScope = snapshot.token === scopeToken;
+  const displayedSnapshot: FormSnapshot = isCurrentScope
+    ? snapshot
+    : {
+        token: scopeToken,
+        isPending: false,
+        statusMessage: IDLE_MESSAGE,
+        candidateOrigin: null,
+      };
+
+  useLayoutEffect(() => {
+    const scope: ActiveScope = {
+      token: scopeToken,
+      controller: null,
+      latestSnapshot: {
+        token: scopeToken,
+        isPending: false,
+        statusMessage: IDLE_MESSAGE,
+        candidateOrigin: null,
+      },
+    };
+    activeScopeRef.current = scope;
+
     return () => {
-      activeRequestIdRef.current = null;
-      const controller = controllerRef.current;
-      controllerRef.current = null;
+      if (activeScopeRef.current === scope) {
+        activeScopeRef.current = null;
+      }
+      const controller = scope.controller;
+      scope.controller = null;
       controller?.abort();
     };
-  }, []);
+  }, [scopeToken]);
+
+  const publishSnapshot = (
+    scope: ActiveScope,
+    statusMessage: string,
+    isPending = false,
+    candidateOrigin: string | null = null,
+  ): FormSnapshot => {
+    const next: FormSnapshot = { token: scope.token, isPending, statusMessage, candidateOrigin };
+    scope.latestSnapshot = next;
+    setSnapshot(next);
+    return next;
+  };
 
   const handleDraftChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const scope = activeScopeRef.current;
+    if (!scope || scope.token !== scopeToken) return;
     setDraft(e.target.value);
-
-    if (activeRequestIdRef.current !== null) {
-      activeRequestIdRef.current = null;
-      const controller = controllerRef.current;
-      controllerRef.current = null;
-      controller?.abort();
-    }
-
-    setIsPending(false);
-    setStatusMessage(IDLE_MESSAGE);
+    const controller = scope.controller;
+    scope.controller = null;
+    publishSnapshot(scope, IDLE_MESSAGE);
+    controller?.abort();
   };
 
   const handleCancel = () => {
-    if (activeRequestIdRef.current !== null) {
-      activeRequestIdRef.current = null;
-      const controller = controllerRef.current;
-      controllerRef.current = null;
-      controller?.abort();
-      setIsPending(false);
-      setStatusMessage(CANCELED_MESSAGE);
+    const scope = activeScopeRef.current;
+    if (scope && scope.token === scopeToken && scope.controller) {
+      const controller = scope.controller;
+      scope.controller = null;
+      publishSnapshot(scope, CANCELED_MESSAGE);
+      controller.abort();
     }
   };
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
 
-    if (activeRequestIdRef.current !== null) {
+    const scope = activeScopeRef.current;
+    if (!scope || scope.token !== scopeToken || scope.controller !== null) {
       return;
     }
 
     const controller = new AbortController();
-    controllerRef.current = controller;
-    const requestId = ++requestIdCounterRef.current;
-    activeRequestIdRef.current = requestId;
+    scope.controller = controller;
 
-    setIsPending(true);
-    setStatusMessage(PENDING_MESSAGE);
+    publishSnapshot(scope, PENDING_MESSAGE, true);
 
-    const currentId = requestId;
+    const probedDraft = draft;
+    const isCurrent = () => activeScopeRef.current === scope && scope.controller === controller;
+    let message = UNEXPECTED_MESSAGE;
+    let candidate: string | null = null;
 
     try {
-      const result = await probe(draft, { signal: controller.signal });
-      if (activeRequestIdRef.current !== currentId) {
-        return;
-      }
-      const message = resolveMessage(result);
-      if (activeRequestIdRef.current !== currentId) {
+      const result = await probe(probedDraft, { signal: controller.signal });
+      if (!isCurrent()) {
         return;
       }
 
-      activeRequestIdRef.current = null;
-      controllerRef.current = null;
-      setIsPending(false);
-      setStatusMessage(message);
+      const state = result?.state;
+      if (state === 'live') {
+        if (!hasCallbackRef.current) {
+          message = LIVE_MESSAGE;
+        } else {
+          const normalized = normalizeBackendOrigin(probedDraft);
+          if (normalized === result.origin) {
+            candidate = normalized;
+            message = LIVE_MESSAGE;
+          }
+        }
+      } else if (state === 'failed') {
+        message = failureMessage(result.code);
+      }
     } catch {
-      if (activeRequestIdRef.current !== currentId) {
-        return;
-      }
+      // A malformed result or throwing probe uses the same neutral failure.
+    }
 
-      activeRequestIdRef.current = null;
-      controllerRef.current = null;
-      setIsPending(false);
-      setStatusMessage(UNEXPECTED_MESSAGE);
+    if (!isCurrent()) return;
+    scope.controller = null;
+    publishSnapshot(scope, message, false, candidate);
+  };
+
+  const handleUseOrigin = () => {
+    const { candidateOrigin, statusMessage } = displayedSnapshot;
+    const scope = activeScopeRef.current;
+    if (!scope || scope.latestSnapshot !== displayedSnapshot || candidateOrigin === null || !onUseOrigin) {
+      return;
+    }
+
+    const consumed = publishSnapshot(scope, statusMessage);
+    try {
+      onUseOrigin(candidateOrigin);
+    } catch {
+      if (activeScopeRef.current === scope && scope.latestSnapshot === consumed) {
+        publishSnapshot(scope, USE_FAILED_MESSAGE);
+      }
     }
   };
 
@@ -147,18 +225,27 @@ export function BackendConnectionForm({
       <div className="flex items-center gap-2">
         <button
           type="submit"
-          disabled={isPending}
+          disabled={displayedSnapshot.isPending}
           className="flex items-center gap-1.5 rounded border border-foreground/20 bg-background px-3 py-1.5 text-xs text-foreground/80 hover:text-accent hover:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:opacity-40 disabled:cursor-not-allowed font-serif"
         >
           Check connection
         </button>
-        {isPending && (
+        {displayedSnapshot.isPending && (
           <button
             type="button"
             onClick={handleCancel}
             className="flex items-center gap-1.5 rounded border border-foreground/20 bg-background px-3 py-1.5 text-xs text-foreground/80 hover:text-accent hover:border-accent focus:outline-none focus:ring-1 focus:ring-accent font-serif"
           >
             Cancel
+          </button>
+        )}
+        {displayedSnapshot.candidateOrigin !== null && onUseOrigin !== undefined && !displayedSnapshot.isPending && (
+          <button
+            type="button"
+            onClick={handleUseOrigin}
+            className="flex items-center gap-1.5 rounded border border-foreground/20 bg-background px-3 py-1.5 text-xs text-foreground/80 hover:text-accent hover:border-accent focus:outline-none focus:ring-1 focus:ring-accent font-serif"
+          >
+            Use this backend
           </button>
         )}
       </div>
@@ -168,7 +255,7 @@ export function BackendConnectionForm({
         aria-live="polite"
         className="text-xs text-foreground/70 font-serif"
       >
-        {statusMessage}
+        {displayedSnapshot.statusMessage}
       </div>
     </form>
   );

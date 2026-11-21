@@ -412,4 +412,370 @@ describe('BackendConnectionForm', () => {
     expect(container.querySelector('[data-focus-target]')).toBeNull();
     expect(container.querySelector('[data-focus-panel]')).toBeNull();
   });
+
+  it('leaves pending and allows a new check after a malformed probe result', async () => {
+    const probe = vi.fn<typeof import('../api/connection').probeBackendConnection>()
+      .mockResolvedValueOnce(null as unknown as BackendProbeResult)
+      .mockResolvedValue({ state: 'live', origin: 'http://127.0.0.1:8000' });
+    render(<BackendConnectionForm initialOrigin="http://127.0.0.1:8000" probe={probe} onUseOrigin={vi.fn()} />);
+    const check = screen.getByRole('button', { name: 'Check connection' });
+    await act(async () => { fireEvent.click(check); });
+    expect(screen.getByRole('status')).toHaveTextContent('Unexpected backend response.');
+    expect(check).toBeEnabled();
+    await act(async () => { fireEvent.click(check); });
+    expect(screen.getByRole('button', { name: 'Use this backend' })).toBeInTheDocument();
+  });
+
+  describe('explicit backend origin adoption (onUseOrigin)', () => {
+    type ProbeFn = typeof import('../api/connection').probeBackendConnection;
+
+    function deferredProbe() {
+      let resolve!: (res: BackendProbeResult) => void;
+      let reject!: (err: unknown) => void;
+      let signal: AbortSignal | undefined;
+      const fn = vi.fn<ProbeFn>((_url, opts) => {
+        signal = opts?.signal;
+        return new Promise<BackendProbeResult>((res, rej) => {
+          resolve = res;
+          reject = rej;
+        });
+      });
+      return {
+        fn,
+        resolve: (res: BackendProbeResult) => act(async () => resolve(res)),
+        reject: (err: unknown) => act(async () => reject(err)),
+        get signal() {
+          return signal;
+        },
+      };
+    }
+
+    const checkBtn = () => screen.getByRole('button', { name: /check connection/i });
+    const useBtn = () => screen.queryByRole('button', { name: 'Use this backend' });
+    const statusEl = () => screen.getByRole('status');
+    const originInput = () => screen.getByLabelText(/backend origin/i);
+
+    it('handles canonical adoption and native submit without auto-adoption', async () => {
+      const probe = vi.fn<ProbeFn>().mockResolvedValue({
+        state: 'live',
+        origin: 'http://localhost:8000',
+      });
+      const onUseOrigin = vi.fn();
+      render(
+        <BackendConnectionForm
+          initialOrigin="http://localhost:8000/"
+          probe={probe}
+          onUseOrigin={onUseOrigin}
+        />,
+      );
+
+      expect(useBtn()).toBeNull();
+      fireEvent.click(checkBtn());
+      await act(async () => {});
+
+      expect(statusEl()).toHaveTextContent('Backend responded.');
+      const button = useBtn();
+      expect(button).toBeInTheDocument();
+      expect(button).toHaveAttribute('type', 'button');
+      expect(onUseOrigin).not.toHaveBeenCalled();
+
+      // Native form submit does not adopt candidate; it clears candidate and starts a new check
+      fireEvent.submit(originInput().closest('form')!);
+      expect(onUseOrigin).not.toHaveBeenCalled();
+      expect(useBtn()).toBeNull();
+      expect(statusEl()).toHaveTextContent('Checking backend connection…');
+
+      await act(async () => {});
+      expect(useBtn()).toBeInTheDocument();
+
+      // Explicit click adopts canonical origin string
+      fireEvent.click(useBtn()!);
+      expect(onUseOrigin).toHaveBeenCalledTimes(1);
+      expect(onUseOrigin).toHaveBeenCalledWith('http://localhost:8000');
+      expect(useBtn()).toBeNull();
+      expect(statusEl()).toHaveTextContent('Backend responded.');
+    });
+
+    it.each([
+      {
+        name: 'mismatched probe origin',
+        draft: 'http://127.0.0.1:8000',
+        result: { state: 'live', origin: 'http://127.0.0.1:9000' } satisfies BackendProbeResult,
+        expectedStatus: 'Unexpected backend response.',
+      },
+      {
+        name: 'noncanonical probe response',
+        draft: 'http://127.0.0.1:8000',
+        result: { state: 'live', origin: 'http://127.0.0.1:8000/' } as unknown as BackendProbeResult,
+        expectedStatus: 'Unexpected backend response.',
+      },
+      {
+        name: 'invalid draft / normalizer throw',
+        draft: 'ftp://invalid-scheme',
+        result: { state: 'live', origin: 'http://127.0.0.1:8000' } satisfies BackendProbeResult,
+        expectedStatus: 'Unexpected backend response.',
+      },
+      {
+        name: 'probe failure unreachable',
+        draft: 'http://127.0.0.1:8000',
+        result: { state: 'failed', code: 'unreachable' } satisfies BackendProbeResult,
+        expectedStatus: 'Backend did not respond.',
+      },
+      {
+        name: 'probe failure configuration',
+        draft: 'http://127.0.0.1:8000',
+        result: { state: 'failed', code: 'configuration' } satisfies BackendProbeResult,
+        expectedStatus: 'Enter a valid backend origin.',
+      },
+    ])('rejects $name without offering candidate', async ({ draft, result, expectedStatus }) => {
+      const probe = vi.fn<ProbeFn>().mockResolvedValue(result);
+      const onUseOrigin = vi.fn();
+      render(
+        <BackendConnectionForm
+          initialOrigin={draft}
+          probe={probe}
+          onUseOrigin={onUseOrigin}
+        />,
+      );
+
+      fireEvent.click(checkBtn());
+      await act(async () => {});
+
+      expect(statusEl()).toHaveTextContent(expectedStatus);
+      expect(useBtn()).toBeNull();
+      expect(onUseOrigin).not.toHaveBeenCalled();
+    });
+
+    it('handles callback throw, latest callback updates, and reentrant safety', async () => {
+      const probe = vi.fn<ProbeFn>().mockResolvedValue({
+        state: 'live',
+        origin: 'http://127.0.0.1:8000',
+      });
+
+      // 1. Latest callback prop update
+      const cb1 = vi.fn();
+      const cb2 = vi.fn();
+      const { rerender } = render(
+        <BackendConnectionForm
+          initialOrigin="http://127.0.0.1:8000"
+          probe={probe}
+          onUseOrigin={cb1}
+        />,
+      );
+
+      fireEvent.click(checkBtn());
+      await act(async () => {});
+
+      rerender(
+        <BackendConnectionForm
+          initialOrigin="http://127.0.0.1:8000"
+          probe={probe}
+          onUseOrigin={cb2}
+        />,
+      );
+
+      fireEvent.click(useBtn()!);
+      expect(cb1).not.toHaveBeenCalled();
+      expect(cb2).toHaveBeenCalledWith('http://127.0.0.1:8000');
+      expect(useBtn()).toBeNull();
+
+      // 2. Normal callback throw displays neutral message and requires new probe
+      const throwingCb = vi.fn().mockImplementation(() => {
+        throw new Error('Sensitive DB credentials');
+      });
+      rerender(
+        <BackendConnectionForm
+          initialOrigin="http://127.0.0.1:8000"
+          probe={probe}
+          onUseOrigin={throwingCb}
+        />,
+      );
+
+      fireEvent.click(checkBtn());
+      await act(async () => {});
+
+      fireEvent.click(useBtn()!);
+      expect(statusEl()).toHaveTextContent('Could not use this backend.');
+      expect(statusEl().textContent).not.toContain('Sensitive DB credentials');
+      expect(useBtn()).toBeNull();
+
+      // 3. Reentry prevention (clicking use button inside callback)
+      let capturedBtn: HTMLElement | null = null;
+      const reentrantCb = vi.fn().mockImplementation(() => {
+        if (capturedBtn) fireEvent.click(capturedBtn);
+      });
+      rerender(
+        <BackendConnectionForm
+          initialOrigin="http://127.0.0.1:8000"
+          probe={probe}
+          onUseOrigin={reentrantCb}
+        />,
+      );
+
+      fireEvent.click(checkBtn());
+      await act(async () => {});
+      capturedBtn = useBtn();
+      fireEvent.click(capturedBtn!);
+      expect(reentrantCb).toHaveBeenCalledTimes(1);
+
+      // 4. Reentrant callback that starts a new check then throws must not overwrite pending check
+      const deferred = deferredProbe();
+      const reentrantCheckAndThrowCb = vi.fn().mockImplementation(() => {
+        fireEvent.click(checkBtn());
+        throw new Error('Throw after starting new check');
+      });
+      rerender(
+        <BackendConnectionForm
+          initialOrigin="http://127.0.0.1:8000"
+          probe={deferred.fn}
+          onUseOrigin={reentrantCheckAndThrowCb}
+        />,
+      );
+
+      fireEvent.click(checkBtn());
+      await deferred.resolve({ state: 'live', origin: 'http://127.0.0.1:8000' });
+      expect(useBtn()).toBeInTheDocument();
+
+      fireEvent.click(useBtn()!);
+      expect(reentrantCheckAndThrowCb).toHaveBeenCalledTimes(1);
+      expect(statusEl()).toHaveTextContent('Checking backend connection…');
+
+      await deferred.resolve({ state: 'live', origin: 'http://127.0.0.1:8000' });
+      expect(statusEl()).toHaveTextContent('Backend responded.');
+      expect(useBtn()).toBeInTheDocument();
+    });
+
+    it('clears candidate on edit away and keeps cleared on edit back until reprobed', async () => {
+      const probe = vi.fn<ProbeFn>().mockResolvedValue({
+        state: 'live',
+        origin: 'http://127.0.0.1:8000',
+      });
+      const onUseOrigin = vi.fn();
+      render(
+        <BackendConnectionForm
+          initialOrigin="http://127.0.0.1:8000"
+          probe={probe}
+          onUseOrigin={onUseOrigin}
+        />,
+      );
+
+      fireEvent.click(checkBtn());
+      await act(async () => {});
+      expect(useBtn()).toBeInTheDocument();
+
+      // Edit away
+      fireEvent.change(originInput(), { target: { value: 'http://127.0.0.1:8001' } });
+      expect(useBtn()).toBeNull();
+      expect(statusEl()).toHaveTextContent('Check whether the backend responds.');
+
+      // Edit back to original accepted draft
+      fireEvent.change(originInput(), { target: { value: 'http://127.0.0.1:8000' } });
+      expect(useBtn()).toBeNull();
+      expect(statusEl()).toHaveTextContent('Check whether the backend responds.');
+
+      // Reprobe
+      fireEvent.click(checkBtn());
+      await act(async () => {});
+      expect(useBtn()).toBeInTheDocument();
+
+      fireEvent.click(useBtn()!);
+      expect(onUseOrigin).toHaveBeenCalledWith('http://127.0.0.1:8000');
+    });
+
+    it('handles pending and ready probe-scope changes across A→B→A and late settlement', async () => {
+      const probeA1 = deferredProbe();
+      const probeB = vi.fn<ProbeFn>().mockResolvedValue({ state: 'failed', code: 'unreachable' });
+      const probeA = vi.fn<ProbeFn>()
+        .mockImplementationOnce(probeA1.fn)
+        .mockResolvedValue({ state: 'live', origin: 'http://127.0.0.1:8000' });
+      const onUseOrigin = vi.fn();
+
+      const { rerender } = render(
+        <BackendConnectionForm
+          initialOrigin="http://127.0.0.1:8000"
+          probe={probeA}
+          onUseOrigin={onUseOrigin}
+        />,
+      );
+
+      // 1. Pending probe scope change
+      fireEvent.click(checkBtn());
+      expect(statusEl()).toHaveTextContent('Checking backend connection…');
+      expect(probeA1.signal?.aborted).toBe(false);
+
+      // Probe identity changes to B
+      rerender(
+        <BackendConnectionForm
+          initialOrigin="http://127.0.0.1:8000"
+          probe={probeB}
+          onUseOrigin={onUseOrigin}
+        />,
+      );
+      expect(probeA1.signal?.aborted).toBe(true);
+      expect(statusEl()).toHaveTextContent('Check whether the backend responds.');
+
+      // Reuse the exact A reference: an older A generation cannot publish.
+      rerender(
+        <BackendConnectionForm
+          initialOrigin="http://127.0.0.1:8000"
+          probe={probeA}
+          onUseOrigin={onUseOrigin}
+        />,
+      );
+      expect(statusEl()).toHaveTextContent('Check whether the backend responds.');
+
+      // Late resolution of probeA1 is ignored
+      await probeA1.resolve({ state: 'live', origin: 'http://127.0.0.1:8000' });
+      expect(statusEl()).toHaveTextContent('Check whether the backend responds.');
+      expect(useBtn()).toBeNull();
+
+      // A new check on the current A generation succeeds.
+      fireEvent.click(checkBtn());
+      await act(async () => {});
+      expect(statusEl()).toHaveTextContent('Backend responded.');
+      expect(useBtn()).toBeInTheDocument();
+
+      // 2. Ready probe scope change: switching probe clears/masks candidate to idle
+      rerender(
+        <BackendConnectionForm
+          initialOrigin="http://127.0.0.1:8000"
+          probe={probeB}
+          onUseOrigin={onUseOrigin}
+        />,
+      );
+      expect(statusEl()).toHaveTextContent('Check whether the backend responds.');
+      expect(useBtn()).toBeNull();
+    });
+
+    it('clears candidate on Cancel and ignores late settlement', async () => {
+      const probe2 = deferredProbe();
+      const probe = vi.fn<ProbeFn>()
+        .mockResolvedValueOnce({ state: 'live', origin: 'http://127.0.0.1:8000' })
+        .mockImplementation(probe2.fn);
+      const onUseOrigin = vi.fn();
+      render(<BackendConnectionForm initialOrigin="http://127.0.0.1:8000" probe={probe} onUseOrigin={onUseOrigin} />);
+
+      // Probe 1 completes live -> candidate available
+      fireEvent.click(checkBtn());
+      await act(async () => {});
+      expect(useBtn()).toBeInTheDocument();
+
+      // Starting another check on the same probe clears the candidate.
+      fireEvent.click(checkBtn());
+      expect(useBtn()).toBeNull();
+      expect(statusEl()).toHaveTextContent('Checking backend connection…');
+
+      // Cancel probe 2
+      fireEvent.click(screen.getByRole('button', { name: /cancel/i }));
+      expect(probe2.signal?.aborted).toBe(true);
+      expect(statusEl()).toHaveTextContent('Connection check canceled.');
+      expect(useBtn()).toBeNull();
+
+      // Late resolution of probe 2 ignored
+      await probe2.resolve({ state: 'live', origin: 'http://127.0.0.1:8000' });
+      expect(statusEl()).toHaveTextContent('Connection check canceled.');
+      expect(useBtn()).toBeNull();
+      expect(onUseOrigin).not.toHaveBeenCalled();
+    });
+  });
 });
