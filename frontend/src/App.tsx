@@ -5,6 +5,14 @@ import { BackendAccountPanel } from "./settings/BackendAccountPanel";
 import { useBackendSession } from "./settings/useBackendSession";
 import { ConceptGraphWorkspace } from "./graph/ConceptGraphWorkspace";
 import { LessonPlanCatalogPanel } from "./lessonPlans/LessonPlanCatalogPanel";
+import { LessonPlanGraphPanel } from "./lessonPlans/LessonPlanGraphPanel";
+
+type CenterView = "concept" | "lesson-plan" | "closed";
+
+interface CenterViewSnapshot {
+  readonly generation: symbol;
+  readonly view: CenterView;
+}
 
 export default function App(): JSX.Element {
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
@@ -21,8 +29,6 @@ export default function App(): JSX.Element {
   } = useBackendSession();
 
   const backendGeneration = useMemo(() => Symbol(), [signedInBackend]);
-  const [openedGeneration, setOpenedGeneration] = useState<symbol | null>(null);
-  const isGraphOpen = signedInBackend !== null && openedGeneration === backendGeneration;
 
   const [openedCatalogGeneration, setOpenedCatalogGeneration] = useState<symbol | null>(null);
   const isCatalogOpen = signedInBackend !== null && openedCatalogGeneration === backendGeneration;
@@ -42,6 +48,17 @@ export default function App(): JSX.Element {
     },
     [backendGeneration],
   );
+
+  const [centerViewSnapshot, setCenterViewSnapshot] = useState<CenterViewSnapshot | null>(null);
+  const activeCenterView: CenterView =
+    signedInBackend !== null && centerViewSnapshot?.generation === backendGeneration
+      ? centerViewSnapshot.view
+      : "closed";
+
+  const isConceptGraphOpen = activeCenterView === "concept";
+  const isLessonPlanGraphOpen =
+    activeCenterView === "lesson-plan" && selectedPlanId !== null;
+  const isAnyGraphOpen = isConceptGraphOpen || isLessonPlanGraphOpen;
 
   const signOutNotice =
     signOutResult === "confirmed"
@@ -220,10 +237,16 @@ export default function App(): JSX.Element {
           data-focus-panel-order="2"
           tabIndex={0}
           className={`flex-1 min-w-0 overflow-y-auto p-4 flex flex-col border-foreground/20 focus:outline-none focus:ring-1 focus:ring-accent ${
-            isGraphOpen ? "gap-4" : "items-center justify-center"
+            isAnyGraphOpen ? "gap-4" : "items-center justify-center"
           }`}
         >
-          <div className={isGraphOpen ? "flex items-center justify-between gap-4" : "max-w-md text-center"}>
+          <div
+            className={
+              isAnyGraphOpen
+                ? "flex flex-wrap items-center justify-between gap-4"
+                : "max-w-md text-center"
+            }
+          >
             <h2
               id="knowledge-graph-heading"
               className="text-xs uppercase tracking-widest text-accent font-bold mb-2"
@@ -246,25 +269,58 @@ export default function App(): JSX.Element {
                 </div>
               </>
             ) : (
-              <button
-                type="button"
-                aria-expanded={isGraphOpen}
-                data-focus-target="knowledge-graph-canvas"
-                data-focus-target-order="1"
-                onClick={(event) => {
-                  event.currentTarget.focus();
-                  setOpenedGeneration(isGraphOpen ? null : backendGeneration);
-                }}
-                className="rounded border border-foreground/20 bg-background px-3 py-1.5 text-xs text-foreground/80 hover:text-accent hover:border-accent focus:outline-none focus:ring-1 focus:ring-accent font-serif"
-              >
-                {isGraphOpen ? "Close concept graph" : "Open concept graph"}
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  aria-expanded={isConceptGraphOpen}
+                  data-focus-target="knowledge-graph-canvas"
+                  data-focus-target-order="1"
+                  onClick={(event) => {
+                    event.currentTarget.focus();
+                    setCenterViewSnapshot(
+                      isConceptGraphOpen
+                        ? { generation: backendGeneration, view: "closed" }
+                        : { generation: backendGeneration, view: "concept" },
+                    );
+                  }}
+                  className="rounded border border-foreground/20 bg-background px-3 py-1.5 text-xs text-foreground/80 hover:text-accent hover:border-accent focus:outline-none focus:ring-1 focus:ring-accent font-serif"
+                >
+                  {isConceptGraphOpen ? "Close concept graph" : "Open concept graph"}
+                </button>
+                {selectedPlanId !== null && (
+                  <button
+                    type="button"
+                    aria-expanded={isLessonPlanGraphOpen}
+                    onClick={(event) => {
+                      event.currentTarget.focus();
+                      setCenterViewSnapshot(
+                        isLessonPlanGraphOpen
+                          ? { generation: backendGeneration, view: "closed" }
+                          : { generation: backendGeneration, view: "lesson-plan" },
+                      );
+                    }}
+                    className="rounded border border-foreground/20 bg-background px-3 py-1.5 text-xs text-foreground/80 hover:text-accent hover:border-accent focus:outline-none focus:ring-1 focus:ring-accent font-serif"
+                  >
+                    {isLessonPlanGraphOpen
+                      ? "Close lesson-plan graph"
+                      : "Open lesson-plan graph"}
+                  </button>
+                )}
+              </div>
             )}
           </div>
-          {isGraphOpen && (
+          {signedInBackend !== null && isConceptGraphOpen && (
             <ConceptGraphWorkspace
               conceptApi={signedInBackend.conceptApi}
               neighborhoodApi={signedInBackend.neighborhoodApi}
+              learnerApi={signedInBackend.learnerApi}
+            />
+          )}
+          {signedInBackend !== null && isLessonPlanGraphOpen && (
+            <LessonPlanGraphPanel
+              planId={selectedPlanId}
+              subgraphApi={signedInBackend.lessonPlanSubgraphApi}
+              conceptApi={signedInBackend.conceptApi}
               learnerApi={signedInBackend.learnerApi}
             />
           )}
