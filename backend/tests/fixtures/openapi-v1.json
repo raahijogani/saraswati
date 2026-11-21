@@ -443,6 +443,22 @@
         "title": "LessonPlanErrorResponse",
         "type": "object"
       },
+      "LessonPlanNotFoundErrorResponse": {
+        "additionalProperties": false,
+        "description": "Structured error response when a lesson plan is not found.",
+        "properties": {
+          "detail": {
+            "const": "Lesson plan not found",
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "LessonPlanNotFoundErrorResponse",
+        "type": "object"
+      },
       "LessonPlanPageResponse": {
         "additionalProperties": false,
         "description": "Paginated collection of lightweight lesson plan summaries.",
@@ -471,6 +487,41 @@
           "next_cursor"
         ],
         "title": "LessonPlanPageResponse",
+        "type": "object"
+      },
+      "LessonPlanSubgraphResponse": {
+        "additionalProperties": false,
+        "description": "Induced subgraph projection response model.",
+        "properties": {
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/EdgeSummaryResponse"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/ConceptSummaryResponse"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/LessonPlanSummaryResponse"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "plan",
+          "nodes",
+          "edges",
+          "truncated"
+        ],
+        "title": "LessonPlanSubgraphResponse",
         "type": "object"
       },
       "LessonPlanSummaryResponse": {
@@ -1553,6 +1604,113 @@
           }
         },
         "summary": "List Lesson Plans",
+        "tags": [
+          "lesson-plans"
+        ]
+      }
+    },
+    "/api/v1/lesson-plans/{plan_id}/subgraph": {
+      "get": {
+        "description": "Deterministic bounded induced view of target and explicitly registered plan members, not a prerequisite traversal or full plan.",
+        "operationId": "get_lesson_plan_subgraph_api_v1_lesson_plans__plan_id__subgraph_get",
+        "parameters": [
+          {
+            "description": "Canonical 36-character lowercase hyphenated UUID lesson plan identifier.",
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Maximum number of unique nodes to return (1 to 500).",
+            "in": "query",
+            "name": "max_nodes",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Maximum number of edges to return (1 to 2000).",
+            "in": "query",
+            "name": "max_edges",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 2000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LessonPlanSubgraphResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LessonPlanErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LessonPlanErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LessonPlanNotFoundErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LessonPlanErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LessonPlanErrorResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "Get Lesson Plan Subgraph",
         "tags": [
           "lesson-plans"
         ]

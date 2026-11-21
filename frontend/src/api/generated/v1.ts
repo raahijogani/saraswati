@@ -158,6 +158,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/lesson-plans/{plan_id}/subgraph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Lesson Plan Subgraph
+         * @description Deterministic bounded induced view of target and explicitly registered plan members, not a prerequisite traversal or full plan.
+         */
+        get: operations["get_lesson_plan_subgraph_api_v1_lesson_plans__plan_id__subgraph_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -410,6 +430,17 @@ export interface components {
             detail: "Invalid lesson-plan request" | "Authentication required" | "Lesson plans unavailable" | "Authentication unavailable";
         };
         /**
+         * LessonPlanNotFoundErrorResponse
+         * @description Structured error response when a lesson plan is not found.
+         */
+        LessonPlanNotFoundErrorResponse: {
+            /**
+             * Detail
+             * @constant
+             */
+            detail: "Lesson plan not found";
+        };
+        /**
          * LessonPlanPageResponse
          * @description Paginated collection of lightweight lesson plan summaries.
          */
@@ -418,6 +449,19 @@ export interface components {
             items: components["schemas"]["LessonPlanSummaryResponse"][];
             /** Next Cursor */
             next_cursor: string | null;
+        };
+        /**
+         * LessonPlanSubgraphResponse
+         * @description Induced subgraph projection response model.
+         */
+        LessonPlanSubgraphResponse: {
+            /** Edges */
+            edges: components["schemas"]["EdgeSummaryResponse"][];
+            /** Nodes */
+            nodes: components["schemas"]["ConceptSummaryResponse"][];
+            plan: components["schemas"]["LessonPlanSummaryResponse"];
+            /** Truncated */
+            truncated: boolean;
         };
         /**
          * LessonPlanSummaryResponse
@@ -1281,6 +1325,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LessonPlanErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LessonPlanErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LessonPlanErrorResponse"];
+                };
+            };
+        };
+    };
+    get_lesson_plan_subgraph_api_v1_lesson_plans__plan_id__subgraph_get: {
+        parameters: {
+            query?: {
+                /** @description Maximum number of unique nodes to return (1 to 500). */
+                max_nodes?: number;
+                /** @description Maximum number of edges to return (1 to 2000). */
+                max_edges?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Canonical 36-character lowercase hyphenated UUID lesson plan identifier. */
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LessonPlanSubgraphResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LessonPlanErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LessonPlanErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LessonPlanNotFoundErrorResponse"];
                 };
             };
             /** @description Service Unavailable */

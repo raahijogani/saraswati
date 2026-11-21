@@ -4,7 +4,7 @@ This document provides a concise contract reference for backend and client devel
 
 ## Implemented v1 contract
 
-The local backend implements a liveness health probe, versioned authentication endpoints mounted under `/api/v1/auth`, owner-scoped knowledge graph read endpoints mounted under `/api/v1/graph`, and an owner-scoped lesson-plan catalog read endpoint mounted under `/api/v1/lesson-plans`.
+The local backend implements a liveness health probe, versioned authentication endpoints mounted under `/api/v1/auth`, owner-scoped knowledge graph read endpoints mounted under `/api/v1/graph`, and owner-scoped lesson-plan read endpoints mounted under `/api/v1/lesson-plans`.
 
 | Method | Endpoint | Success Status | Auth Header | Description and Credentials |
 | --- | --- | --- | --- | --- |
@@ -19,6 +19,7 @@ The local backend implements a liveness health probe, versioned authentication e
 | `GET` | `/api/v1/graph/concepts/{concept_id}/neighborhood` | `200 OK` | `Bearer` only | Owner-scoped bounded directed graph traversal (`nodes`, `edges`, `truncated`). |
 | `GET` | `/api/v1/graph/concepts/{concept_id}/learner` | `200 OK` | `Bearer` only | Owner-scoped qualitative learner state across five dimensions (`concept_id`, `dimensions`). |
 | `GET` | `/api/v1/lesson-plans` | `200 OK` | `Bearer` only | Owner-scoped keyset-paginated lesson-plan catalog summaries (`id`, `title`, `target_concept_id`). |
+| `GET` | `/api/v1/lesson-plans/{plan_id}/subgraph` | `200 OK` | `Bearer` only | Owner-scoped bounded induced subgraph of plan target and explicit members (`plan`, `nodes`, `edges`, `truncated`). |
 
 ### Knowledge graph reads
 
@@ -151,9 +152,9 @@ The implemented graph and learner request and authentication errors use `{"detai
 
 Tested contracts: [tests/test_graph_app.py](tests/test_graph_app.py), [tests/test_graph_routes.py](tests/test_graph_routes.py), [tests/test_learner_routes.py](tests/test_learner_routes.py), and [tests/test_graph_cursors.py](tests/test_graph_cursors.py).
 
-### Lesson plan catalog read
+### Lesson plan reads
 
-The lesson-plan catalog endpoint requires a valid Bearer session and uses only its owner ID. Success and handler-generated error responses include `Cache-Control: no-store` and `Pragma: no-cache`; authentication errors use the same headers.
+The lesson-plan catalog and subgraph endpoints require a valid Bearer session and use only its owner ID. Success and handler-generated error responses include `Cache-Control: no-store` and `Pragma: no-cache`; authentication errors use the same headers.
 
 #### Lesson Plan Catalog Listing (`GET /api/v1/lesson-plans`)
 
@@ -183,7 +184,59 @@ Returns a keyset-paginated collection of lightweight lesson plan summaries owned
   - **401 Unauthorized** (`{"detail": "Authentication required"}`): Missing, invalid, or revoked session token; includes `WWW-Authenticate: Bearer`.
   - **503 Service Unavailable** (`{"detail": "Lesson plans unavailable"}` or `{"detail": "Authentication unavailable"}`): Database disconnection or backend outage.
 
-Tested contracts: [tests/test_lesson_plan_app.py](tests/test_lesson_plan_app.py) and [tests/test_lesson_plan_routes.py](tests/test_lesson_plan_routes.py).
+#### Lesson Plan Subgraph (`GET /api/v1/lesson-plans/{plan_id}/subgraph`)
+
+Returns a deterministic bounded induced view of the plan's target concept and explicitly registered member concepts owned by the authenticated caller. This endpoint does not perform an automatic prerequisite traversal or generate a dynamic curriculum.
+
+- **Path Parameter**:
+  - `plan_id` (*string*, required): Canonical 36-character lowercase hyphenated UUID lesson plan identifier. Malformed UUIDs, non-canonical casing, or length violations return `400 Bad Request` with `{"detail": "Invalid lesson-plan request"}`.
+- **Query Parameters**:
+  - `max_nodes` (*integer*, optional, default `100`): Maximum unique nodes to return, bounded from `1` to `500`, formatted in canonical ASCII decimal without leading zeros.
+  - `max_edges` (*integer*, optional, default `200`): Maximum edges to return, bounded from `1` to `2000`, formatted in canonical ASCII decimal without leading zeros.
+- **Query Handling**: Permits strictly `max_nodes` and `max_edges`. Raw query string length must not exceed 256 bytes. Duplicate keys, unrecognized parameters, non-canonical decimals, or out-of-range bounds return `400 Bad Request` with `{"detail": "Invalid lesson-plan request"}`.
+- **Subgraph Semantics**:
+  - **Explicit member induced graph**: Deterministic bounded induced view of the plan's target concept and explicitly registered members; this is an induced graph over explicit memberships, not a prerequisite traversal.
+  - **Target first**: The target concept always occupies the first position in `nodes` (`nodes[0].id == plan.target_concept_id`).
+  - **Induced edges**: Only directed typed edges whose source and target concepts are both present in the returned `nodes` collection are included.
+  - **Truncation**: The `truncated` boolean indicates if additional explicit member concepts or induced edges were excluded due to the `max_nodes` or `max_edges` limits. When `max_nodes=1`, only the target concept is returned, all edges are omitted, and `truncated` is `true` if explicit members exist.
+  - **Isolation and Error Masking**: Requesting a plan owned by another user returns `404 Not Found` with `{"detail": "Lesson plan not found"}`, identical to the response for a non-existent plan ID.
+- **Response Shape (`200 OK`)**:
+  ```json
+  {
+    "plan": {
+      "id": "11111111-1111-4111-8111-111111111111",
+      "title": "Calculus Foundations",
+      "target_concept_id": "22222222-2222-4222-8222-222222222222"
+    },
+    "nodes": [
+      {
+        "id": "22222222-2222-4222-8222-222222222222",
+        "title": "Calculus"
+      },
+      {
+        "id": "33333333-3333-4333-8333-333333333333",
+        "title": "Limits"
+      }
+    ],
+    "edges": [
+      {
+        "id": "44444444-4444-4444-8444-444444444444",
+        "source_concept_id": "33333333-3333-4333-8333-333333333333",
+        "target_concept_id": "22222222-2222-4222-8222-222222222222",
+        "edge_type": "prerequisite_of"
+      }
+    ],
+    "truncated": false
+  }
+  ```
+  Concept items in `nodes` contain only `id` and `title`. Edge items in `edges` contain only `id`, `source_concept_id`, `target_concept_id`, and `edge_type`. Concept descriptions, learner states, and heavier payloads are omitted.
+- **Error Responses**:
+  - **400 Bad Request** (`{"detail": "Invalid lesson-plan request"}`): Malformed UUIDs, raw query strings exceeding 256 bytes, unexpected or duplicate query keys, non-canonical decimals, or out-of-bounds `max_nodes`/`max_edges`.
+  - **401 Unauthorized** (`{"detail": "Authentication required"}`): Missing, invalid, or revoked session token; includes `WWW-Authenticate: Bearer`.
+  - **404 Not Found** (`{"detail": "Lesson plan not found"}`): The plan ID does not exist or belongs to another user.
+  - **503 Service Unavailable** (`{"detail": "Lesson plans unavailable"}` or `{"detail": "Authentication unavailable"}`): Database disconnection or backend outage.
+
+Tested contracts: [tests/test_lesson_plan_app.py](tests/test_lesson_plan_app.py), [tests/test_lesson_plan_routes.py](tests/test_lesson_plan_routes.py), and [tests/test_lesson_plan_subgraph_routes.py](tests/test_lesson_plan_subgraph_routes.py).
 
 ### Configuration and Schema Generation
 
@@ -191,7 +244,7 @@ Application startup requires a valid `DATABASE_URL` and auth settings unless the
 
 ### Architecture and Metadata Boundaries
 
-- **API and repository ownership**: Protected handlers derive caller identity from a validated Bearer session. The graph and learner repositories take an explicit `owner_id` and scope their queries to it. The lesson-plan catalog uses the graph repository. Mounted graph, learner, and lesson-plan read handlers supply that owner from `principal.user_id`. Future domain endpoints must likewise supply that owner from the authenticated principal, never from the request body or query.
+- **API and repository ownership**: Protected handlers derive caller identity from a validated Bearer session. The graph and learner repositories take an explicit `owner_id` and scope their queries to it. The lesson-plan catalog and subgraph endpoints use the graph repository. Mounted graph, learner, and lesson-plan read handlers supply that owner from `principal.user_id`. Future domain endpoints must likewise supply that owner from the authenticated principal, never from the request body or query.
 - **OpenAPI Security Metadata**: Bearer token extraction and session authentication are enforced programmatically by HTTP route handlers and FastAPI dependencies (`parse_bearer_token`, `build_auth_dependency`). Bearer authentication is not declared as a `securitySchemes` component in checked OpenAPI schema metadata.
 
 ### Auth Error Responses
