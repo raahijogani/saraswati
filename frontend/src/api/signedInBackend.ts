@@ -1,4 +1,5 @@
-import { normalizeBackendOrigin, createApiTransport, ApiTransportError } from './transport';
+import { normalizeBackendOrigin, ApiTransportError } from './transport';
+import { createBackendTransport } from './backendTransport';
 import { createAuthApi, type AuthApi, type AuthSession, type AuthPrincipal } from './auth';
 import { createGraphApi, type GraphApi } from './graph';
 import { createGraphNeighborhoodApi, type GraphNeighborhoodApi } from './graphNeighborhood';
@@ -51,7 +52,7 @@ export function createSignedInBackend(
   if (!Number.isFinite(expiresAtMs)) throw new ApiTransportError('configuration');
 
   const tokenHolder = createTokenHolder(session.access_token, expiresAtMs);
-  const transport = createApiTransport({
+  const transport = createBackendTransport({
     baseUrl: pinnedOrigin,
     fetch: options?.fetch,
     getAccessToken: tokenHolder.getAccessToken,

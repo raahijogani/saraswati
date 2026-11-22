@@ -460,10 +460,10 @@ describe('createNativeApiTransport', () => {
       const res2 = await transport.request('/api/v1/auth/me');
       expect(res2).toBeNull();
 
-      // no_content
+      // No content is distinct on the wire and uses the shared null sentinel.
       invoke.mockResolvedValueOnce({ kind: 'no_content' });
       const res3 = await transport.request('/api/v1/auth/logout', { method: 'POST' });
-      expect(res3).toBeUndefined();
+      expect(res3).toBeNull();
     });
 
     it('sanitizes malformed IPC replies into protocol errors', async () => {
