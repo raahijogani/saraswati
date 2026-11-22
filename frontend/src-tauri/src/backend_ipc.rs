@@ -65,6 +65,13 @@ enum OperationDto<'a> {
         #[serde(default)]
         cursor: Option<&'a str>,
     },
+    LessonPlanSubgraph {
+        id: &'a str,
+        #[serde(default)]
+        max_nodes: Option<u16>,
+        #[serde(default)]
+        max_edges: Option<u16>,
+    },
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -353,6 +360,15 @@ pub(crate) async fn handle_backend_request(
         OperationDto::LessonPlanCatalog { limit, cursor } => {
             BackendOperation::LessonPlanCatalog { limit, cursor }
         }
+        OperationDto::LessonPlanSubgraph {
+            id,
+            max_nodes,
+            max_edges,
+        } => BackendOperation::LessonPlanSubgraph {
+            id,
+            max_nodes,
+            max_edges,
+        },
     };
 
     let auth = req_dto.auth.into_backend_auth();
@@ -494,6 +510,73 @@ mod tests {
     }
 
     #[test]
+    fn test_lesson_plan_subgraph_ipc_accepted() {
+        let cases = vec![
+            // All optional omitted
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": {
+                    "kind": "lesson_plan_subgraph",
+                    "id": VALID_UUID
+                },
+                "auth": { "kind": "bearer", "token": VALID_TOKEN }
+            }),
+            // Optional explicit nulls
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": {
+                    "kind": "lesson_plan_subgraph",
+                    "id": VALID_UUID,
+                    "max_nodes": null,
+                    "max_edges": null
+                },
+                "auth": { "kind": "bearer", "token": VALID_TOKEN }
+            }),
+            // Only max_nodes
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": {
+                    "kind": "lesson_plan_subgraph",
+                    "id": VALID_UUID,
+                    "max_nodes": 50
+                },
+                "auth": { "kind": "bearer", "token": VALID_TOKEN }
+            }),
+            // Only max_edges
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": {
+                    "kind": "lesson_plan_subgraph",
+                    "id": VALID_UUID,
+                    "max_edges": 150
+                },
+                "auth": { "kind": "bearer", "token": VALID_TOKEN }
+            }),
+            // Both bounds within valid range
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": {
+                    "kind": "lesson_plan_subgraph",
+                    "id": VALID_UUID,
+                    "max_nodes": 500,
+                    "max_edges": 2000
+                },
+                "auth": { "kind": "bearer", "token": VALID_TOKEN }
+            }),
+        ];
+
+        for val in cases {
+            assert!(val.is_object());
+            assert!(validate_value_bounds(&val).is_ok());
+            let parsed = BackendIpcRequestDto::deserialize(&val);
+            assert!(
+                parsed.is_ok(),
+                "failed on valid lesson_plan_subgraph: {val:?}"
+            );
+        }
+    }
+
+    #[test]
     fn test_closed_field_sets_rejects_extra_fields() {
         let extra_field_cases = vec![
             // extra top-level field
@@ -513,6 +596,12 @@ mod tests {
             serde_json::json!({
                 "origin": VALID_ORIGIN,
                 "operation": { "kind": "concept_detail", "id": VALID_UUID, "extra": "forbidden" },
+                "auth": { "kind": "bearer", "token": VALID_TOKEN }
+            }),
+            // extra field in lesson_plan_subgraph
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "lesson_plan_subgraph", "id": VALID_UUID, "extra": "forbidden" },
                 "auth": { "kind": "bearer", "token": VALID_TOKEN }
             }),
             // extra field in auth none
@@ -571,6 +660,11 @@ mod tests {
                 "operation": { "kind": "login" },
                 "auth": { "kind": "login", "username": "user" }
             }),
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "lesson_plan_subgraph" },
+                "auth": { "kind": "bearer", "token": VALID_TOKEN }
+            }),
         ];
 
         for val in missing_cases {
@@ -618,6 +712,24 @@ mod tests {
                 "operation": { "kind": "health" },
                 "auth": { "kind": "basic", "username": "a", "password": "b" }
             }),
+            // invalid type for max_nodes
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "lesson_plan_subgraph", "id": VALID_UUID, "max_nodes": "not_a_number" },
+                "auth": { "kind": "bearer", "token": VALID_TOKEN }
+            }),
+            // invalid type for max_edges
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "lesson_plan_subgraph", "id": VALID_UUID, "max_edges": true },
+                "auth": { "kind": "bearer", "token": VALID_TOKEN }
+            }),
+            // invalid type for id (number)
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "lesson_plan_subgraph", "id": 12345 },
+                "auth": { "kind": "bearer", "token": VALID_TOKEN }
+            }),
         ];
 
         for val in invalid_cases {
@@ -646,6 +758,13 @@ mod tests {
             "auth": { "kind": "bearer", "token": VALID_TOKEN }
         });
         assert!(validate_value_bounds(&val_id).is_err());
+
+        let val_subgraph_id = serde_json::json!({
+            "origin": VALID_ORIGIN,
+            "operation": { "kind": "lesson_plan_subgraph", "id": oversized_id },
+            "auth": { "kind": "bearer", "token": VALID_TOKEN }
+        });
+        assert!(validate_value_bounds(&val_subgraph_id).is_err());
 
         let oversized_cursor = format!("{VALID_CURSOR}extra");
         let val_cursor = serde_json::json!({
@@ -761,6 +880,18 @@ mod tests {
                 "operation": { "kind": "concept_catalog" },
                 "auth": { "kind": "login", "username": "valid_user", "password": "valid_password_123" }
             }),
+            // lesson_plan_subgraph requires bearer, none given
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "lesson_plan_subgraph", "id": VALID_UUID },
+                "auth": { "kind": "none" }
+            }),
+            // lesson_plan_subgraph requires bearer, login given
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "lesson_plan_subgraph", "id": VALID_UUID },
+                "auth": { "kind": "login", "username": "valid_user", "password": "valid_password_123" }
+            }),
         ];
 
         for val in mismatched_pairs {
@@ -787,6 +918,7 @@ mod tests {
             for response in [
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnull",
                 "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnull",
             ] {
                 let (stream, _) = listener.accept().await.unwrap();
                 let mut stream = BufReader::new(stream);
@@ -815,11 +947,27 @@ mod tests {
             "operation": { "kind": "logout" },
             "auth": { "kind": "bearer", "token": VALID_TOKEN }
         }));
-        let (health_result, logout_result, requests) =
+        let subgraph = tauri::ipc::InvokeBody::Json(serde_json::json!({
+            "origin": origin,
+            "operation": {
+                "kind": "lesson_plan_subgraph",
+                "id": VALID_UUID,
+                "max_nodes": 10,
+                "max_edges": 20,
+            },
+            "auth": { "kind": "bearer", "token": VALID_TOKEN }
+        }));
+        let (health_result, logout_result, subgraph_result, requests) =
             tokio::time::timeout(Duration::from_secs(5), async {
                 let health_result = handle_backend_request(&health, &client).await;
                 let logout_result = handle_backend_request(&logout, &client).await;
-                (health_result, logout_result, server.await.unwrap())
+                let subgraph_result = handle_backend_request(&subgraph, &client).await;
+                (
+                    health_result,
+                    logout_result,
+                    subgraph_result,
+                    server.await.unwrap(),
+                )
             })
             .await
             .expect("loopback requests completed");
@@ -830,8 +978,20 @@ mod tests {
             })
         );
         assert_eq!(logout_result, Ok(BackendIpcResponse::NoContent));
+        assert_eq!(
+            subgraph_result,
+            Ok(BackendIpcResponse::Json {
+                value: serde_json::Value::Null
+            })
+        );
         assert_eq!(requests[0][0], "GET /health HTTP/1.1");
         assert_eq!(requests[1][0], "POST /api/v1/auth/logout HTTP/1.1");
+        assert_eq!(
+            requests[2][0],
+            format!(
+                "GET /api/v1/lesson-plans/{VALID_UUID}/subgraph?max_nodes=10&max_edges=20 HTTP/1.1"
+            )
+        );
         assert!(!requests[0]
             .iter()
             .any(|line| line.to_ascii_lowercase().starts_with("authorization:")));
@@ -840,6 +1000,46 @@ mod tests {
                 .iter()
                 .any(|line| line
                     .eq_ignore_ascii_case(&format!("authorization: Bearer {VALID_TOKEN}")))
+        );
+        let subgraph_auth = requests[2]
+            .iter()
+            .find(|line| {
+                line.split_once(':')
+                    .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case("authorization"))
+            })
+            .expect("subgraph authorization header present");
+        let (_, token_val) = subgraph_auth.split_once(':').unwrap();
+        assert_eq!(token_val.trim(), format!("Bearer {VALID_TOKEN}"));
+    }
+
+    #[tokio::test]
+    async fn test_lesson_plan_subgraph_invalid_cases_rejected_before_network() {
+        let client = BackendHttpClient::new().unwrap();
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        for (id, max_nodes, max_edges) in [
+            ("invalid-uuid-format", None, None),
+            (VALID_UUID, Some(0), None),
+            (VALID_UUID, Some(501), None),
+            (VALID_UUID, None, Some(0)),
+            (VALID_UUID, None, Some(2001)),
+            ("550e8400-e29b-41d4-a716-446655440000-oversized", None, None),
+        ] {
+            let body = tauri::ipc::InvokeBody::Json(serde_json::json!({
+                "origin": origin,
+                "operation": { "kind": "lesson_plan_subgraph", "id": id, "max_nodes": max_nodes, "max_edges": max_edges },
+                "auth": { "kind": "bearer", "token": VALID_TOKEN }
+            }));
+            assert_eq!(
+                handle_backend_request(&body, &client).await,
+                Err(BackendIpcError::invalid_request())
+            );
+        }
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
         );
     }
 
