@@ -231,7 +231,8 @@ export function createNativeApiTransport(
               return;
             }
             try {
-              settleResolve(decodeNativeBackendReply(rawReply));
+              // Match the shared transport's null sentinel for HTTP 204.
+              settleResolve(decodeNativeBackendReply(rawReply) ?? null);
             } catch (decodeErr) {
               settleReject(decodeErr);
             }

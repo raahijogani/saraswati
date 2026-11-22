@@ -1,9 +1,9 @@
 import {
   normalizeBackendOrigin,
-  createApiTransport,
   ApiTransportError,
   type CreateApiTransportOptions,
 } from './transport';
+import { createBackendTransport } from './backendTransport';
 import { createAuthApi } from './auth';
 
 export type BackendProbeOptions = {
@@ -57,7 +57,7 @@ export async function probeBackendConnection(
       transportOptions.timeoutMs = timeoutMs;
     }
 
-    const transport = createApiTransport(transportOptions);
+    const transport = createBackendTransport(transportOptions);
     authApi = createAuthApi(transport);
   } catch {
     return { state: 'failed', code: 'configuration' };

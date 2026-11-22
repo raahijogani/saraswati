@@ -2,7 +2,8 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { createAuthApi, type AuthApi, type AuthSession } from '../api/auth';
 import { createSignedInBackend, type SignedInBackend } from '../api/signedInBackend';
 import type { SignOutResult } from '../api/signOutBackend';
-import { ApiTransportError, createApiTransport, normalizeBackendOrigin } from '../api/transport';
+import { ApiTransportError, normalizeBackendOrigin } from '../api/transport';
+import { createBackendTransport } from '../api/backendTransport';
 
 interface BackendBinding {
   readonly origin: string;
@@ -50,7 +51,7 @@ export function useBackendSession(): BackendSessionState {
     const canonicalOrigin = normalizeBackendOrigin(origin);
     if (current.backend?.origin === canonicalOrigin) return;
 
-    const { login } = createAuthApi(createApiTransport({ baseUrl: canonicalOrigin }));
+    const { login } = createAuthApi(createBackendTransport({ baseUrl: canonicalOrigin }));
     const backend = Object.freeze({ origin: canonicalOrigin, api: Object.freeze({ login }) });
     publish({ backend, signedInBackend: null, signOutResult: null });
   }, [publish]);
