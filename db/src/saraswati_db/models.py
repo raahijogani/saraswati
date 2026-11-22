@@ -6,15 +6,18 @@ from datetime import datetime
 from typing import Any, Optional
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
+    Integer,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import ENUM, JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -86,6 +89,9 @@ class User(Base):
     )
     lesson_plans: Mapped[list["LessonPlan"]] = relationship(
         "LessonPlan", back_populates="owner", cascade="all, delete-orphan"
+    )
+    agent_jobs: Mapped[list["AgentJob"]] = relationship(
+        "AgentJob", back_populates="owner", cascade="all, delete-orphan"
     )
 
 
@@ -311,3 +317,120 @@ class LearnerState(Base):
         Index("ix_learner_states_owner_id", "owner_id"),
         Index("ix_learner_states_concept_id", "concept_id"),
     )
+
+
+class AgentRole(str, enum.Enum):
+    """Supported learning agent roles."""
+    PLANNER = "planner"
+    PROBER = "prober"
+    TEACHER = "teacher"
+    ASSESSOR = "assessor"
+
+
+class AgentJobStatus(str, enum.Enum):
+    """Lifecycle statuses for learning agent jobs."""
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class AgentJob(Base):
+    """Owner-scoped bounded learning agent job record."""
+    __tablename__ = "agent_jobs"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    role: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=AgentJobStatus.QUEUED.value,
+        server_default=text("'queued'"),
+    )
+    max_turns: Mapped[int] = mapped_column(Integer, nullable=False)
+    max_requested_output_tokens: Mapped[int] = mapped_column(Integer, nullable=False)
+    turns_reserved: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    requested_output_tokens_reserved: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    cancel_requested: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    result_metadata: Mapped[Optional[dict[str, Any]]] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
+    error_code: Mapped[Optional[str]] = mapped_column(
+        String(64), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+    started_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    finished_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    owner: Mapped["User"] = relationship("User", back_populates="agent_jobs")
+
+    __table_args__ = (
+        UniqueConstraint("owner_id", "id", name="uq_agent_jobs_owner_id_id"),
+        CheckConstraint(
+            "role IN ('planner', 'prober', 'teacher', 'assessor')",
+            name="ck_agent_jobs_role",
+        ),
+        CheckConstraint(
+            "status IN ('queued', 'running', 'completed', 'failed', 'cancelled')",
+            name="ck_agent_jobs_status",
+        ),
+        CheckConstraint(
+            "max_turns >= 1 AND max_turns <= 10000",
+            name="ck_agent_jobs_max_turns_range",
+        ),
+        CheckConstraint(
+            "max_requested_output_tokens >= 1 AND max_requested_output_tokens <= 10000000",
+            name="ck_agent_jobs_max_requested_output_tokens_range",
+        ),
+        CheckConstraint(
+            "turns_reserved >= 0 AND turns_reserved <= max_turns",
+            name="ck_agent_jobs_turns_reserved_range",
+        ),
+        CheckConstraint(
+            "requested_output_tokens_reserved >= turns_reserved AND requested_output_tokens_reserved <= max_requested_output_tokens",
+            name="ck_agent_jobs_requested_output_tokens_reserved_range",
+        ),
+        CheckConstraint(
+            "finished_at IS NULL OR started_at IS NULL OR finished_at >= started_at",
+            name="ck_agent_jobs_finished_at_after_started_at",
+        ),
+        CheckConstraint(
+            "error_code IS NULL OR error_code ~ '^[a-z0-9_.-]{1,64}$'",
+            name="ck_agent_jobs_error_code_format",
+        ),
+        CheckConstraint(
+            "result_metadata IS NULL OR jsonb_typeof(result_metadata) IN ('object', 'null')",
+            name="ck_agent_jobs_result_metadata_object",
+        ),
+        Index("ix_agent_jobs_owner_id", "owner_id"),
+        Index("ix_agent_jobs_owner_status", "owner_id", "status"),
+        Index("ix_agent_jobs_owner_created_at", "owner_id", "created_at"),
+    )
+
+    @property
+    def result(self) -> Optional[dict[str, Any]]:
+        return self.result_metadata
