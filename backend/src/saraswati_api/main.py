@@ -2,6 +2,8 @@ from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 import json
 import os
+from pathlib import Path
+import tempfile
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -12,6 +14,8 @@ from saraswati_api.auth.config import AuthSettings
 from saraswati_api.auth.routes import build_auth_dependency, create_auth_router
 from saraswati_api.auth.runtime import AuthRuntime, auth_runtime_context
 from saraswati_api.auth.service import AuthService, AuthServiceError
+from saraswati_api.document_routes import create_document_router
+from saraswati_api.document_storage import DocumentStorageService
 from saraswati_api.graph_routes import (
     create_graph_neighborhood_router,
     create_graph_read_router,
@@ -58,6 +62,7 @@ def create_app(
     *,
     auth_session_factory: sessionmaker[Session] | None = None,
     auth_settings: AuthSettings | None = None,
+    document_storage_service: DocumentStorageService | None = None,
 ) -> FastAPI:
     """Application factory initializing FastAPI with configured CORS and routes."""
     if allowed_origins is None:
@@ -146,10 +151,30 @@ def create_app(
             get_session_factory=get_session_factory,
         )
     )
+    _storage_service: DocumentStorageService | None = document_storage_service
+
+    def get_storage_service() -> DocumentStorageService:
+        nonlocal _storage_service
+        if _storage_service is None:
+            root_env = os.getenv("SARASWATI_DOCUMENT_STORAGE_ROOT")
+            if root_env and root_env.strip():
+                storage_root = Path(root_env.strip())
+            else:
+                storage_root = Path(tempfile.gettempdir()) / "saraswati_document_storage"
+            _storage_service = DocumentStorageService(storage_root)
+        return _storage_service
+
     application.include_router(
         create_agent_job_router(
             require_principal=application.state.auth_principal_dependency,
             get_session_factory=get_session_factory,
+        )
+    )
+    application.include_router(
+        create_document_router(
+            require_principal=application.state.auth_principal_dependency,
+            get_session_factory=get_session_factory,
+            get_storage_service=get_storage_service,
         )
     )
 

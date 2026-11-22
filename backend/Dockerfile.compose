@@ -19,8 +19,9 @@ COPY backend/ /app/backend/
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir /app/db /app/backend
 
-# Ensure application directory permissions for non-root user
-RUN chown -R appuser:appuser /app
+# Ensure application and private document storage directories are owned by the non-root user.
+RUN mkdir -p /var/lib/saraswati/documents && \
+    chown -R appuser:appuser /app /var/lib/saraswati/documents
 
 USER appuser
 
