@@ -8,8 +8,9 @@ integration. Workers use explicit Gemini models through the installed `agy` CLI.
 
 Pi loads `.pi/extensions/worker-completions.ts` on startup or `/reload`. The
 extension scans local status files every two seconds without calling any model.
-Only a completed run (or a missing result after its deadline) queues a coordinator
-turn. It sends structured status, never instructions copied from worker logs.
+A completed run, a missing result after its deadline, or a confirmed five-hour
+quota reset can queue a coordinator turn. The extension sends structured status,
+never instructions copied from worker logs.
 
 The ignored `.pi/worker-state/manifest.json` has this shape:
 
@@ -56,6 +57,24 @@ not exactly-once across crashes. `/worker-monitor` shows monitor ownership and s
 immediately. Mark reviewed runs in the manifest to avoid unnecessary notifications.
 Logs, prompts and settings are local and ignored by Git; record durable task outcomes
 and recovery pointers in Beads.
+
+### Automatic quota pause and resume
+
+The owning Pi session needs the local `~/.pi/agent/extensions/codex-usage.ts`
+publisher. It shares numeric usage snapshots from its existing read-only poll
+with the project monitor; the monitor does not make quota requests. At a reported
+98% five-hour usage, the monitor records a pause in ignored
+`.pi/worker-state/quota-pause.json`, stops queuing turns, and stops the coordinator
+at the next model/tool boundary. It does not kill an active shell command or
+independent Gemini workers. Usage reporting is periodic and can lag; this is a
+guard on observed usage, not a hard provider-side cap.
+
+After the recorded reset time, a fresh reading below 98% with a later reset time
+wakes the coordinator and replays unreviewed completions. The 49% weekly safety
+margin and missing or stale telemetry still block work. `/worker-monitor pause`
+disables automatic resumption; `/worker-monitor claim` removes the manual pause
+but does not bypass quota checks. Keep the host and Pi running for automatic
+wakeups. A reload or restart of the same Pi session preserves the pause record.
 
 ## Optional Pi ACP provider trial
 

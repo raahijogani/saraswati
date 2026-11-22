@@ -13,11 +13,11 @@ export function writeJson(path, value) {
 }
 
 // Only structured local status is exposed to the model, never worker log text.
-export function pendingCompletions(directory, sessionId, now = Date.now()) {
+export function pendingCompletions(directory, sessionId, now = Date.now(), { replayUnreviewed = false } = {}) {
   const manifest = readJson(join(directory, 'manifest.json'), null);
   if (!manifest || manifest.version !== 1 || manifest.coordinatorSessionId !== sessionId) return [];
   if (!Array.isArray(manifest.jobs)) throw new Error('Invalid worker manifest jobs');
-  const notified = new Set(readJson(join(directory, 'notified.json'), []));
+  const notified = new Set(replayUnreviewed ? [] : readJson(join(directory, 'notified.json'), []));
   const pending = [];
   for (const job of manifest.jobs) {
     if (!/^[a-z0-9][a-z0-9.-]{0,80}$/.test(job.id)) throw new Error('Invalid worker run ID');
