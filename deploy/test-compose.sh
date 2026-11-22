@@ -218,9 +218,22 @@ if [ "${TABLE_COUNT}" -lt 6 ]; then
 fi
 
 # -----------------------------------------------------------------------------
-# 8. Restart Persistence Test: Insert Row, Restart Services, Verify Row
+# 8. Restart Persistence Test: Insert DB row and document-volume marker,
+#    restart services, and verify both survive.
 # -----------------------------------------------------------------------------
 TEST_USER_ID="00000000-0000-0000-0000-000000000042"
+echo "==> Writing a marker through the API container's private document volume..."
+compose exec -T api python3 -c '
+from pathlib import Path
+import os
+
+root = Path(os.environ["SARASWATI_DOCUMENT_STORAGE_ROOT"])
+marker = root / ".compose-persistence-marker"
+marker.write_text("compose-document-volume-marker", encoding="ascii")
+if marker.read_text(encoding="ascii") != "compose-document-volume-marker":
+    raise SystemExit("ERROR: document volume marker write/read failed")
+print("SUCCESS: private document volume accepts writes as appuser.")
+'
 echo "==> Inserting test row into 'users' table (${TEST_USER_ID})..."
 compose exec -T db psql -U saraswati -d saraswati -c "
 INSERT INTO users (id) VALUES ('${TEST_USER_ID}');
@@ -274,6 +287,16 @@ if [ "${ROW_COUNT}" != "1" ]; then
     exit 1
 fi
 echo "==> Persistence verified: test row survived service restart."
+echo "==> Verifying private document volume marker survived service restart..."
+compose exec -T api python3 -c '
+from pathlib import Path
+import os
+
+marker = Path(os.environ["SARASWATI_DOCUMENT_STORAGE_ROOT"]) / ".compose-persistence-marker"
+if marker.read_text(encoding="ascii") != "compose-document-volume-marker":
+    raise SystemExit("ERROR: document volume marker did not persist across restart")
+print("SUCCESS: private document volume marker survived service restart.")
+'
 
 echo "========================================================================"
 echo "All Compose lifecycle, health, migration, and persistence checks PASSED!"
