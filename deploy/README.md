@@ -153,6 +153,6 @@ Key guarantees provided by `test-compose.sh`:
 - **No port collisions**: Sets `API_PORT=0` so Docker allocates an ephemeral kernel port without colliding with a developer's running instance on port 8000.
 - **Bounded readiness**: Polls health checks with strict 30-40 second timeouts.
 - **In-container health probe**: Queries `GET /health` inside the `api` container using Python standard library `urllib` without requiring Python, curl, or httpx on the host.
-- **Schema verification**: Inspects `alembic_version` (verifying `20261122_0004`) and confirms the presence of core schema tables (`users`, `concepts`, `concept_edges`, `lesson_plans`, `lesson_plan_memberships`, `learner_states`) via `psql` inside the `db` container.
+- **Schema verification**: Inspects `alembic_version` (verifying `20261122_0005`) and confirms the presence of core schema tables (`users`, `concepts`, `concept_edges`, `lesson_plans`, `lesson_plan_memberships`, `learner_states`) via `psql` inside the `db` container.
 - **Volume persistence across restarts**: Inserts a test row, issues `compose restart`, waits for services to recover healthy status, and confirms the test row persists in PostgreSQL.
 - **Safe cleanup trap**: Cleans up only the test run's isolated resources (`compose down -v --remove-orphans`) and unique project image tag upon exit, error, or interruption. Never touches shared images or any other container, volume, network on the host.
