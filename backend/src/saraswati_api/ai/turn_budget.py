@@ -90,7 +90,7 @@ def _validate_budget_state(
         raise TurnBudgetValidationError()
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, weakref_slot=True)
 class TurnBudget:
     """Immutable limits and reservations for one sequential job."""
 

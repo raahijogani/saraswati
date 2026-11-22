@@ -1,5 +1,13 @@
 """Saraswati AI module - Configurable chat completion adapter."""
 
+from saraswati_api.ai.agent_executor import (
+    AgentExecutionOutcome,
+    AgentExecutionRequest,
+    AgentExecutionStatus,
+    AgentExecutor,
+    AgentExecutorValidationError,
+    execute_agent,
+)
 from saraswati_api.ai.client import ChatCompletionClient
 from saraswati_api.ai.config import ChatConfig, load_chat_config_from_env
 from saraswati_api.ai.exceptions import (
@@ -23,6 +31,11 @@ from saraswati_api.ai.models import (
 )
 
 __all__ = [
+    "AgentExecutionOutcome",
+    "AgentExecutionRequest",
+    "AgentExecutionStatus",
+    "AgentExecutor",
+    "AgentExecutorValidationError",
     "AuthenticationError",
     "ChatAdapterError",
     "ChatCompletionClient",
@@ -39,6 +52,7 @@ __all__ = [
     "TransportError",
     "Usage",
     "ValidationError",
+    "execute_agent",
     "load_chat_config_from_env",
     "parse_usage",
 ]
