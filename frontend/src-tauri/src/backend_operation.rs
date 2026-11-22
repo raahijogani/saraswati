@@ -131,6 +131,11 @@ pub(crate) enum BackendOperation<'a> {
         limit: Option<u16>,
         cursor: Option<&'a str>,
     },
+    LessonPlanSubgraph {
+        id: &'a str,
+        max_nodes: Option<u16>,
+        max_edges: Option<u16>,
+    },
 }
 
 fn is_canonical_uuid(id: &str) -> bool {
@@ -299,6 +304,20 @@ impl<'a> BackendOperation<'a> {
                 build_catalog_path("/api/v1/lesson-plans", limit, cursor)?,
                 true,
             ),
+            Self::LessonPlanSubgraph {
+                id,
+                max_nodes,
+                max_edges,
+            } => {
+                if !is_canonical_uuid(id) {
+                    return Err(InvalidBackendOperation);
+                }
+                let mut path = format!("/api/v1/lesson-plans/{id}/subgraph");
+                let mut has_query = false;
+                append_bounded_num(&mut path, &mut has_query, "max_nodes", max_nodes, 1, 500)?;
+                append_bounded_num(&mut path, &mut has_query, "max_edges", max_edges, 1, 2000)?;
+                (BackendMethod::Get, path, true)
+            }
         };
 
         Ok(BackendRoute {
@@ -486,6 +505,30 @@ mod tests {
     }
 
     #[test]
+    fn test_lesson_plan_subgraph_policy_and_query_emission() {
+        for (max_nodes, max_edges, query) in [
+            (None, None, ""),
+            (Some(1), None, "?max_nodes=1"),
+            (None, Some(1), "?max_edges=1"),
+            (Some(500), Some(2000), "?max_nodes=500&max_edges=2000"),
+        ] {
+            let route = BackendOperation::LessonPlanSubgraph {
+                id: VALID_UUID,
+                max_nodes,
+                max_edges,
+            }
+            .route()
+            .unwrap();
+            assert_eq!(route.method(), BackendMethod::Get);
+            assert_eq!(
+                route.path_and_query(),
+                format!("/api/v1/lesson-plans/{VALID_UUID}/subgraph{query}")
+            );
+            assert!(route.bearer_required());
+        }
+    }
+
+    #[test]
     fn test_invalid_uuid_identifiers() {
         let invalid_ids = [
             "../concepts",
@@ -512,6 +555,15 @@ mod tests {
                 BackendOperation::ConceptNeighborhood {
                     id,
                     query: NeighborhoodQuery::default(),
+                }
+                .route(),
+                Err(InvalidBackendOperation)
+            );
+            assert_eq!(
+                BackendOperation::LessonPlanSubgraph {
+                    id,
+                    max_nodes: None,
+                    max_edges: None,
                 }
                 .route(),
                 Err(InvalidBackendOperation)
@@ -730,6 +782,23 @@ mod tests {
             .route(),
             Err(InvalidBackendOperation)
         );
+
+        for (max_nodes, max_edges) in [
+            (Some(0), None),
+            (Some(501), None),
+            (None, Some(0)),
+            (None, Some(2001)),
+        ] {
+            assert_eq!(
+                BackendOperation::LessonPlanSubgraph {
+                    id: VALID_UUID,
+                    max_nodes,
+                    max_edges
+                }
+                .route(),
+                Err(InvalidBackendOperation)
+            );
+        }
     }
 
     #[test]
