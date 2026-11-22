@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Any, Optional
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -92,6 +93,9 @@ class User(Base):
     )
     agent_jobs: Mapped[list["AgentJob"]] = relationship(
         "AgentJob", back_populates="owner", cascade="all, delete-orphan"
+    )
+    documents: Mapped[list["Document"]] = relationship(
+        "Document", back_populates="owner", cascade="all, delete-orphan"
     )
 
 
@@ -434,3 +438,95 @@ class AgentJob(Base):
     @property
     def result(self) -> Optional[dict[str, Any]]:
         return self.result_metadata
+
+
+class Document(Base):
+    """Owner-scoped uploaded-document metadata record."""
+    __tablename__ = "documents"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    display_name: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+    )
+    media_type: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+    )
+    byte_size: Mapped[int] = mapped_column(
+        BigInteger,
+        nullable=False,
+    )
+    sha256_digest: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+    )
+    storage_key: Mapped[str] = mapped_column(
+        String(1024),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    owner: Mapped["User"] = relationship("User", back_populates="documents")
+
+    __table_args__ = (
+        UniqueConstraint("owner_id", "id", name="uq_documents_owner_id_id"),
+        UniqueConstraint("owner_id", "display_name", name="uq_documents_owner_id_display_name"),
+        CheckConstraint(
+            "media_type IN ('application/pdf', 'text/plain', 'text/markdown')",
+            name="ck_documents_media_type",
+        ),
+        CheckConstraint(
+            "byte_size >= 1 AND byte_size <= 9223372036854775807",
+            name="ck_documents_byte_size_range",
+        ),
+        CheckConstraint(
+            "sha256_digest ~ '^[a-f0-9]{64}$'",
+            name="ck_documents_sha256_digest_format",
+        ),
+        CheckConstraint(
+            "length(display_name) >= 1 AND length(display_name) <= 255",
+            name="ck_documents_display_name_length",
+        ),
+        CheckConstraint(
+            "length(storage_key) >= 1 AND length(storage_key) <= 1024",
+            name="ck_documents_storage_key_length",
+        ),
+        CheckConstraint(
+            "display_name !~ '[[:cntrl:]]' "
+            "AND display_name !~ '[[:space:]]$' "
+            "AND display_name !~ '^[[:space:]]' "
+            "AND display_name !~ '^[.]' "
+            "AND display_name !~ '[.]$' "
+            "AND display_name !~ '[/\\\\:*?\"<>|]'",
+            name="ck_documents_display_name_safe",
+        ),
+        CheckConstraint(
+            "storage_key !~ '[[:cntrl:][:space:]]' "
+            "AND storage_key !~ '(^|/|\\\\)[.][.]($|/|\\\\)' "
+            "AND storage_key !~ '(^[/\\\\])|([/\\\\]$)'",
+            name="ck_documents_storage_key_safe",
+        ),
+        Index("ix_documents_owner_id", "owner_id"),
+        Index("ix_documents_owner_created_at", "owner_id", "created_at"),
+    )
