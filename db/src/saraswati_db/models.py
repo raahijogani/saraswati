@@ -115,6 +115,18 @@ class User(Base):
         cascade="all, delete-orphan",
         foreign_keys="[Artifact.owner_id]",
     )
+    agent_shared_states: Mapped[list["AgentSharedState"]] = relationship(
+        "AgentSharedState",
+        back_populates="owner",
+        cascade="all, delete-orphan",
+        foreign_keys="[AgentSharedState.owner_id]",
+    )
+    agent_messages: Mapped[list["AgentMessage"]] = relationship(
+        "AgentMessage",
+        back_populates="owner",
+        cascade="all, delete-orphan",
+        foreign_keys="[AgentMessage.owner_id]",
+    )
 
 
 class Concept(Base):
@@ -1036,3 +1048,226 @@ class Artifact(Base):
     @property
     def lesson_id(self) -> Optional[uuid.UUID]:
         return self.lesson_plan_id
+
+
+class AgentMessageStatus(str, enum.Enum):
+    """Lifecycle statuses for inter-agent messages."""
+    PENDING = "pending"
+    UNREAD = "unread"
+    READ = "read"
+    ACKNOWLEDGED = "acknowledged"
+    ARCHIVED = "archived"
+
+
+class AgentSharedState(Base):
+    """Owner-scoped versioned runtime agent shared state and node observations."""
+    __tablename__ = "agent_shared_states"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    concept_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    job_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    state_key: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="default", server_default=text("'default'")
+    )
+    version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=text("1")
+    )
+    observation_type: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="observation",
+        server_default=text("'observation'"),
+    )
+    summary: Mapped[str] = mapped_column(String(1024), nullable=False)
+    state_reference: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'")
+    )
+    state_metadata: Mapped[Optional[dict[str, Any]]] = mapped_column(
+        "metadata", JSONB(none_as_null=True), nullable=True
+    )
+    history: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    owner: Mapped["User"] = relationship(
+        "User", back_populates="agent_shared_states", foreign_keys=[owner_id]
+    )
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["owner_id", "concept_id"],
+            ["concepts.owner_id", "concepts.id"],
+            name="fk_agent_shared_states_concept",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["owner_id", "job_id"],
+            ["agent_jobs.owner_id", "agent_jobs.id"],
+            name="fk_agent_shared_states_job",
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint("owner_id", "id", name="uq_agent_shared_states_owner_id_id"),
+        UniqueConstraint(
+            "owner_id",
+            "concept_id",
+            "state_key",
+            name="uq_agent_shared_states_owner_concept_key",
+        ),
+        CheckConstraint(
+            "version >= 1 AND version <= 1000000",
+            name="ck_agent_shared_states_version_range",
+        ),
+        CheckConstraint(
+            "observation_type IN ('observation', 'misconception', 'prerequisite_gap', 'mastery_signal', 'reasoning_summary', 'recommendation')",
+            name="ck_agent_shared_states_observation_type",
+        ),
+        CheckConstraint(
+            "length(summary) >= 1 AND length(summary) <= 1024",
+            name="ck_agent_shared_states_summary_length",
+        ),
+        CheckConstraint(
+            "length(state_key) >= 1 AND length(state_key) <= 64 AND state_key ~ '^[a-z0-9_.-]+$'",
+            name="ck_agent_shared_states_state_key_format",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(state_reference) = 'object'",
+            name="ck_agent_shared_states_state_reference_object",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(history) = 'array'",
+            name="ck_agent_shared_states_history_array",
+        ),
+        CheckConstraint(
+            "metadata IS NULL OR jsonb_typeof(metadata) IN ('object', 'null')",
+            name="ck_agent_shared_states_metadata_object",
+        ),
+        Index("ix_agent_shared_states_owner_id", "owner_id"),
+        Index("ix_agent_shared_states_owner_concept", "owner_id", "concept_id"),
+        Index("ix_agent_shared_states_owner_job", "owner_id", "job_id"),
+        Index("ix_agent_shared_states_owner_updated_at", "owner_id", "updated_at"),
+    )
+
+
+class AgentMessage(Base):
+    """Owner-scoped bounded inter-agent communication message."""
+    __tablename__ = "agent_messages"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    sender_job_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    sender_role: Mapped[str] = mapped_column(String(32), nullable=False)
+    recipient_role: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    recipient_job_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), nullable=True)
+    concept_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), nullable=True)
+    state_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), nullable=True)
+    message_type: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="observation", server_default=text("'observation'")
+    )
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="unread", server_default=text("'unread'")
+    )
+    summary: Mapped[str] = mapped_column(String(1024), nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'")
+    )
+    message_metadata: Mapped[Optional[dict[str, Any]]] = mapped_column(
+        "metadata", JSONB(none_as_null=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    owner: Mapped["User"] = relationship(
+        "User", back_populates="agent_messages", foreign_keys=[owner_id]
+    )
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["owner_id", "sender_job_id"],
+            ["agent_jobs.owner_id", "agent_jobs.id"],
+            name="fk_agent_messages_sender_job",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["owner_id", "recipient_job_id"],
+            ["agent_jobs.owner_id", "agent_jobs.id"],
+            name="fk_agent_messages_recipient_job",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["owner_id", "concept_id"],
+            ["concepts.owner_id", "concepts.id"],
+            name="fk_agent_messages_concept",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["owner_id", "state_id"],
+            ["agent_shared_states.owner_id", "agent_shared_states.id"],
+            name="fk_agent_messages_state",
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint("owner_id", "id", name="uq_agent_messages_owner_id_id"),
+        CheckConstraint(
+            "sender_role IN ('planner', 'prober', 'teacher', 'assessor')",
+            name="ck_agent_messages_sender_role",
+        ),
+        CheckConstraint(
+            "recipient_role IS NULL OR recipient_role IN ('planner', 'prober', 'teacher', 'assessor', 'all')",
+            name="ck_agent_messages_recipient_role",
+        ),
+        CheckConstraint(
+            "recipient_role IS NOT NULL OR recipient_job_id IS NOT NULL",
+            name="ck_agent_messages_has_recipient",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'unread', 'read', 'acknowledged', 'archived')",
+            name="ck_agent_messages_status",
+        ),
+        CheckConstraint(
+            "message_type IN ('observation', 'query', 'response', 'handoff', 'coordination')",
+            name="ck_agent_messages_message_type",
+        ),
+        CheckConstraint(
+            "length(summary) >= 1 AND length(summary) <= 1024",
+            name="ck_agent_messages_summary_length",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(payload) = 'object'",
+            name="ck_agent_messages_payload_object",
+        ),
+        CheckConstraint(
+            "metadata IS NULL OR jsonb_typeof(metadata) IN ('object', 'null')",
+            name="ck_agent_messages_metadata_object",
+        ),
+        Index("ix_agent_messages_owner_id", "owner_id"),
+        Index("ix_agent_messages_owner_recipient_role", "owner_id", "recipient_role"),
+        Index("ix_agent_messages_owner_recipient_job", "owner_id", "recipient_job_id"),
+        Index("ix_agent_messages_owner_sender_job", "owner_id", "sender_job_id"),
+        Index("ix_agent_messages_owner_status", "owner_id", "status"),
+        Index("ix_agent_messages_owner_concept_id", "owner_id", "concept_id"),
+        Index("ix_agent_messages_owner_created_at", "owner_id", "created_at"),
+    )
