@@ -41,7 +41,7 @@ from saraswati_db.auth_models import (
 from saraswati_db.auth_rate_models import AuthRateLimitBucket
 from saraswati_db.auth_repository import AuthRepository
 from saraswati_db.document_repository import DocumentRepository
-from saraswati_db.models import Base, Document, User
+from saraswati_db.models import Base, Document, DocumentChunk, DocumentExtractionJob, User
 
 BOOTSTRAP: Final[str] = "B" * 43
 PASSWORD: Final[str] = "LearningPassword!42"
@@ -54,6 +54,8 @@ TABLES = [
     AuthBootstrapState.__table__,
     AuthRateLimitBucket.__table__,
     Document.__table__,
+    DocumentExtractionJob.__table__,
+    DocumentChunk.__table__,
 ]
 
 

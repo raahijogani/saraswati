@@ -199,7 +199,7 @@ SELECT version_num FROM alembic_version;
 ")
 echo "Observed Alembic revision: ${VERSION_NUM}"
 
-EXPECTED_VERSION="20261122_0005"
+EXPECTED_VERSION="20261122_0006"
 if [ "${VERSION_NUM}" != "${EXPECTED_VERSION}" ]; then
     echo "ERROR: Expected migration version '${EXPECTED_VERSION}', found '${VERSION_NUM}'."
     exit 1
