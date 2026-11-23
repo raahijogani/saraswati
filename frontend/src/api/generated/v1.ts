@@ -56,6 +56,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent-jobs/{job_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Agent Job Events */
+        get: operations["get_agent_job_events_api_v1_agent_jobs__job_id__events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/bootstrap": {
         parameters: {
             query?: never;
@@ -316,6 +333,57 @@ export interface components {
             detail: "Invalid agent-job request" | "Authentication required" | "Authentication unavailable" | "Agent job not found" | "Agent job conflict" | "Agent jobs unavailable";
         };
         /**
+         * AgentJobEventPageResponse
+         * @description Paginated collection of agent job event projections.
+         */
+        AgentJobEventPageResponse: {
+            /** Items */
+            items: components["schemas"]["AgentJobEventResponse"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /**
+         * AgentJobEventResponse
+         * @description Strict projection of an agent job event record.
+         */
+        AgentJobEventResponse: {
+            /** Error Code */
+            error_code?: string | null;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "queued" | "running" | "progress" | "completed" | "failed" | "cancelled";
+            /**
+             * Observed At
+             * Format: date-time
+             */
+            observed_at: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "planner" | "prober" | "teacher" | "assessor";
+            /** Sequence */
+            sequence: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "completed" | "failed" | "cancelled";
+            telemetry?: components["schemas"]["AgentTelemetryResponse"] | null;
+            /**
+             * Timestamp
+             * Format: date-time
+             */
+            timestamp: string;
+        };
+        /**
          * AgentJobPageResponse
          * @description Paginated collection of agent job projections.
          */
@@ -375,6 +443,26 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /**
+         * AgentTelemetryResponse
+         * @description Strict projection of per-agent telemetry counters and bounds.
+         */
+        AgentTelemetryResponse: {
+            /** Agent Count */
+            agent_count?: number | null;
+            /** Context Limit */
+            context_limit?: number | null;
+            /** Context Tokens */
+            context_tokens?: number | null;
+            /** Error Code */
+            error_code?: string | null;
+            /** Input Tokens */
+            input_tokens?: number | null;
+            /** Output Tokens */
+            output_tokens?: number | null;
+            /** Total Tokens */
+            total_tokens?: number | null;
         };
         /**
          * AuthBootstrapRequest
@@ -989,6 +1077,94 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentJobResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentJobErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentJobErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentJobErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentJobErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentJobErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentJobErrorResponse"];
+                };
+            };
+        };
+    };
+    get_agent_job_events_api_v1_agent_jobs__job_id__events_get: {
+        parameters: {
+            query?: {
+                /** @description Maximum number of event projections to return (1 to 500). */
+                limit?: number;
+                /** @description Opaque pagination cursor from a previous page. */
+                cursor?: string;
+                /** @description Optional lower bound sequence number filter. */
+                after_sequence?: number;
+                /** @description Optional terminal event filter. */
+                terminal?: boolean;
+                /** @description Optional replay mode flag. */
+                replay?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description UUID job identifier. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentJobEventPageResponse"];
                 };
             };
             /** @description Bad Request */
