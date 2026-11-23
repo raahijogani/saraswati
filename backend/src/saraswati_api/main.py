@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session, sessionmaker
 
+from saraswati_api.agent_job_event_routes import create_agent_job_event_router
 from saraswati_api.agent_job_routes import create_agent_job_router
 from saraswati_api.auth.config import AuthSettings
 from saraswati_api.auth.routes import build_auth_dependency, create_auth_router
@@ -166,6 +167,12 @@ def create_app(
 
     application.include_router(
         create_agent_job_router(
+            require_principal=application.state.auth_principal_dependency,
+            get_session_factory=get_session_factory,
+        )
+    )
+    application.include_router(
+        create_agent_job_event_router(
             require_principal=application.state.auth_principal_dependency,
             get_session_factory=get_session_factory,
         )
