@@ -47,29 +47,57 @@ Initial foundations are implemented and locally tested:
   `/api/v1/lesson-plans` and bounded subgraph reads for explicit plan members.
   The desktop does not display plan subgraphs yet; see the [API contract](backend/API.md)
   for limits and response shapes.
-- **Desktop application shell and account controls**: Minimal Tauri v2 / React
+- **Backend document uploads and private storage**: Authenticated, owner-scoped
+  document management under `/api/v1/documents` (`POST` streaming upload up to 1 MiB
+  for `text/plain`, `text/markdown`, and `application/pdf`; `GET` keyset-paginated
+  metadata catalog; `GET` metadata detail; `GET /content` binary stream download;
+  `DELETE` document metadata and storage blob). Uploaded contents are persisted
+  under `SARASWATI_DOCUMENT_STORAGE_ROOT`, mounted in Compose via the dedicated
+  `document_data` persistent volume.
+- **Document extraction, source retrieval, and grounding validation**: Pure,
+  bounded extraction boundaries for UTF-8 text, Markdown, and PDF (page-aware
+  chunking with deterministic citation identifiers, rejecting password-protected,
+  scanned, or image-only PDFs without extractable text). A provider-neutral multi-source
+  retrieval facade coordinates document chunks and web evidence with explicit owner
+  scoping, strict per-source and context bounds, and all retrieved content treated
+  as untrusted. Deterministic claim evidence grounding validation checks exact
+  quotes and citation locators offline without generative truth claims.
+- **Agent job control plane and tool contracts**: Authenticated job management
+  under `/api/v1/agent-jobs` (`POST` job creation for planner, prober, teacher,
+  and assessor roles; keyset-paginated job listing; detail retrieval; `POST /cancel`
+  cancellation requests; `GET /events` cursor-paginated telemetry events). Pure,
+  bounded educational subagent tool contracts enforce server-bound owner identity,
+  closed tool allowlists, and payload separation between graph summaries and learner
+  evidence.
+- **Desktop application shell and native transport**: Minimal Tauri v2 / React
   desktop shell featuring Vim-style panel and target focus navigation, uniform
   hint jumps, an accessible command palette, Computer Modern typography, and
   strict color tokens. Desktop account controls are mounted: users explicitly
   check and adopt a backend origin, then sign in or out with an in-memory session
-  handle. There is no OS keyring integration, no durable session storage, and
-  no implicit backend network calls on load or draft edit.
+  handle. In Tauri desktop mode, the renderer's API client routes requests through
+  the native Rust HTTP transport via Tauri IPC (`backend_request`), avoiding webview
+  CSP restrictions against external backends. There is no OS keyring integration,
+  no durable session storage, and no implicit backend network calls on load or draft edit.
 - **Signed-in graph and lesson-plan catalog views**: When signed in, the read-only
   concept graph and lesson-plan catalog open independently, only on user action.
   Users can inspect concepts and their qualitative learner dimensions. Choosing a
   lesson plan changes local selection only; it does not open the graph or start
-  a lesson. The lesson request input remains read-only.
+  a lesson. The lesson request input and document upload input in the footer
+  remain read-only and disabled in the UI.
 
-This is a read-only workflow, not yet a working learning application. Plan
-creation and generation, teaching and assessment, document uploads, and online
-search are not integrated end to end.
+This is a read-only workflow in the desktop interface, not yet a working
+learning application. Autonomous lesson plan generation, interactive teaching
+and assessment turns, UI-integrated document upload flows, and live search
+execution remain under development.
 
-Verification includes DOM tests with fake network responses, a same-origin
-browser smoke test with mocked responses, and separate Docker integration tests.
-The web preview's Content Security Policy can block requests to a separate
-backend. Native transport, end-to-end native connectivity, and release packages
-are not yet verified. Remote deployment behind Nginx TLS and reachable only
-through Tailscale remains a design target in [SPECS.md](SPECS.md).
+Verification includes host DOM tests with fake network responses, a same-origin
+browser smoke test with mocked responses, native HTTP client loopback test suites,
+an isolated Docker Compose native smoke backend helper (`deploy/with-native-smoke-backend.sh`),
+and separate Docker integration tests. While native IPC transport is wired in
+the desktop renderer, live end-to-end execution of a packaged desktop binary
+against a remote backend and release packaging are not yet verified. Remote
+deployment behind Nginx TLS and reachable only through Tailscale remains a
+design target in [SPECS.md](SPECS.md).
 
 ## Documentation
 
@@ -81,5 +109,7 @@ through Tailscale remains a design target in [SPECS.md](SPECS.md).
   and upcoming API conventions.
 - [Frontend desktop shell](frontend/README.md): developer check entrypoints,
   keyboard navigation reference, and frontend architecture.
+- [Deployment infrastructure](deploy/README.md): containerized backend topology,
+  environment configuration, and Compose lifecycle and smoke verification.
 - [Development worker orchestration](scripts/README.md): Gemini worker execution,
   completion monitoring, and recovery. Project work is tracked with `bd`.

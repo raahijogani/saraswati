@@ -15,7 +15,7 @@ Minimal Tauri v2 / React desktop shell with strict visual tokens and Computer Mo
   - Assets licensed under SIL Open Font License 1.1 (`src/assets/fonts/LICENSE-OFL.txt`).
 - **Capabilities & Security**:
   - Conservative Tauri v2 capability configuration without shell or filesystem plugins.
-  - Strict Content Security Policy in `index.html` and `src-tauri/tauri.conf.json`; `connect-src` allows the app's own origin and the local Vite dev addresses.
+  - Strict Content Security Policy in `index.html` and `src-tauri/tauri.conf.json`; `connect-src` allows the app's own origin and the local Vite dev addresses. In desktop mode, network operations route through the Tauri native IPC command (`backend_request`), delegating requests to the native Rust HTTP client and bypassing webview `connect-src` restrictions against external backends.
 
 ## Developer Checks
 
@@ -53,7 +53,10 @@ cargo fmt --manifest-path src-tauri/Cargo.toml --check    # Check Rust formattin
 
 > **Note**: Full native desktop application builds (`npm run tauri build` or OS installer packages) require additional system dependencies and are not yet validated in the repository check suite. Development validation relies on the web test suite, web bundle compilation, and Rust code formatting.
 
-The standalone native HTTP client has a separate loopback test suite: `cargo test --locked --manifest-path src-tauri/Cargo.toml --test backend_http`. On Linux it uses system OpenSSL; the locked build supports OpenSSL 3, not OpenSSL 4. If your system defaults to OpenSSL 4, set `OPENSSL_INCLUDE_DIR` and `OPENSSL_LIB_DIR` to the matching OpenSSL 3 headers and libraries installed by your distribution.
+The native Rust desktop wrapper includes:
+- **Standalone loopback test suite**: `cargo test --locked --manifest-path src-tauri/Cargo.toml --test backend_http`. On Linux it uses system OpenSSL; the locked build supports OpenSSL 3, not OpenSSL 4. If your system defaults to OpenSSL 4, set `OPENSSL_INCLUDE_DIR` and `OPENSSL_LIB_DIR` to the matching OpenSSL 3 headers and libraries installed by your distribution.
+- **Native operation and IPC unit tests**: `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib` validates `backend_ipc` and `backend_operation` route policy and serialization.
+- **Disposable native smoke backend fixture**: Run commands against an ephemeral, seeded Docker Compose backend on loopback via [../deploy/with-native-smoke-backend.sh](../deploy/with-native-smoke-backend.sh).
 
 ## OpenAPI Type Generation and Drift Gate
 
@@ -109,14 +112,14 @@ The desktop shell (`src/App.tsx`) connects UI controls with reviewed API adapter
 - **Mounted Backend & Account Controls**:
   - Located in the application header inside a `<details className="backend-settings">` disclosure (`BackendAccountPanel`).
   - Users input a candidate backend origin, explicitly test liveness with **Check connection** (`GET /health`), and adopt the candidate with **Use this backend**.
-  - Sign-in (`POST /api/v1/auth/login`) and sign-out (`POST /api/v1/auth/logout`) operate through an in-memory session handle (`useBackendSession` / `createSignedInBackend`).
+  - Sign-in (`POST /api/v1/auth/login`) and sign-out (`POST /api/v1/auth/logout`) operate through an in-memory session handle (`useBackendSession` / `createSignedInBackend`). In desktop mode, requests route through `createBackendTransport` (`src/api/backendTransport.ts` / `src/api/nativeTransport.ts`), dispatching IPC calls to the native Rust HTTP client (`backend_request`). In browser preview mode, it uses standard browser `fetch`.
   - The password field is cleared on submission. The session token is kept in memory, cleared when sign-out settles, and not sent on new calls once expiry is detected. There is no durable session persistence or OS keyring integration.
   - Opening settings and editing the draft origin make no requests. Checking, signing in, and signing out require explicit actions.
   - The backend supports first-account bootstrap (`/api/v1/auth/bootstrap`), but the desktop application does not expose bootstrap controls.
 - **Signed-Out State & Placeholders**:
   - When signed out, the left panel displays a static placeholder ("No lesson plans yet. Request a topic below to begin.").
   - The center panel displays an empty placeholder state and placeholder graph canvas ("[ Graph canvas placeholder ]").
-  - The footer contains a read-only lesson-plan request input and disabled document upload input.
+  - The footer contains a read-only lesson-plan request input and disabled document upload input. (Backend document upload, metadata, and extraction endpoints exist under `/api/v1/documents`, but desktop UI wiring is not yet mounted).
 - **Signed-In Workspace Views**:
   - When signed in, the read-only concept graph workspace (`ConceptGraphWorkspace`) and lesson-plan catalog (`LessonPlanCatalogPanel`) open explicitly and independently via toggle buttons ("Open concept graph" / "Open lesson plans"). Closing either view unmounts the workspace and retains button focus.
   - **Concept Graph Workspace**: Fetches paginated concept summaries (`GET /api/v1/graph/concepts`). When a concept is explicitly chosen, it loads the bounded directed neighborhood (`GET /api/v1/graph/concepts/{id}/neighborhood`), concept details (`GET /api/v1/graph/concepts/{id}`), and five qualitative learner dimensions (`GET /api/v1/graph/concepts/{id}/learner`: `recognition`, `conceptual_intuition`, `formal_derivation`, `problem_solving`, `retention`) for explicit selection.
@@ -129,11 +132,12 @@ The desktop shell (`src/App.tsx`) connects UI controls with reviewed API adapter
 ## Verification Scope and Runtime Boundaries
 
 - **Test Coverage**:
-  - Host DOM unit and integration tests (Vitest/jsdom) with fake/mocked API transports cover keyboard navigation, hints, command palette, account settings, graph workspace, and lesson-plan catalog (`src/keyboard/`, `src/commands/`, `src/graph/`, `src/settings/`, `src/lessonPlans/`, `src/App.test.tsx`, `src/App.account.test.tsx`, `src/App.graph.test.tsx`, and `src/App.lessonPlans.test.tsx`).
+  - Host DOM unit and integration tests (Vitest/jsdom) with fake/mocked API transports cover keyboard navigation, hints, command palette, account settings, graph workspace, lesson-plan catalog, and native IPC transport mapping (`src/keyboard/`, `src/commands/`, `src/graph/`, `src/settings/`, `src/lessonPlans/`, `src/App.test.tsx`, `src/App.account.test.tsx`, `src/App.graph.test.tsx`, `src/App.lessonPlans.test.tsx`, and `src/App.nativeBackend.test.tsx`).
   - An actual browser same-origin mocked workflow has been verified.
+  - Rust native HTTP client loopback tests (`cargo test --locked --manifest-path src-tauri/Cargo.toml --test backend_http`) and library route-policy tests (`cargo test --locked --manifest-path src-tauri/Cargo.toml --lib`).
   - Backend API, database, and compose integration tests run separately in isolated Docker containers (`make check-api`, `make check-db`, `make check-compose`).
 - **Unverified & Runtime Limitations**:
-  - Native end-to-end execution against a separate backend is not verified.
-  - The web preview's Content Security Policy can block requests to a separate backend origin before they reach the network.
-  - The Rust operation policy and native HTTP client are implemented and tested against a local loopback fixture. The desktop renderer is not wired to the native client yet; the loopback tests do not verify remote TLS connectivity.
+  - A packaged debug desktop binary has been verified against the disposable local Docker smoke backend, including health, sign-in, protected concept access, and sign-out. Packaged release builds and execution against a separate remote backend are not yet verified in the quality gates.
+  - In a standalone browser preview (outside Tauri), the Content Security Policy blocks requests to a separate backend origin before they reach the network. Desktop Tauri builds route through native IPC (`backend_request`) to avoid this restriction.
+  - The Rust operation policy and native HTTP client are tested against local loopback fixtures, and the packaged debug binary has a local Docker smoke result. These checks do not verify remote TLS certificate validation, Tailscale/Nginx deployment, or network proxies.
   - Remote deployment behind Nginx TLS, reachable only through Tailscale, remains a design target in [SPECS.md](../SPECS.md).

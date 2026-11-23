@@ -28,6 +28,8 @@ The local Docker Compose setup (`compose.yaml` at repository root) defines a res
 |   |        api        | (FastAPI + Uvicorn)                 |
 |   | Port 127.0.0.1:8000 Uses backend/Dockerfile.compose     |
 |   | GET /health check | Non-root runtime user (appuser)     |
+|   |  Named volume:    | Mount: /var/lib/saraswati/documents |
+|   |   document_data   |                                     |
 |   +-------------------+                                     |
 +-------------------------------------------------------------+
 ```
@@ -49,6 +51,7 @@ The local Docker Compose setup (`compose.yaml` at repository root) defines a res
 - **Base image**: Built from `backend/Dockerfile.compose` (`python:3.12-slim`).
 - **Security**: Runs as unprivileged non-root user `appuser` (UID 10001).
 - **Port binding**: Defaults to `127.0.0.1:8000` to prevent unintended exposure to the local area network. Can be customized via `API_BIND_IP` and `API_PORT`.
+- **Private document storage**: Uploaded document files are stored in a dedicated named volume (`document_data`) mounted at `/var/lib/saraswati/documents` (configurable via `SARASWATI_DOCUMENT_STORAGE_ROOT`).
 - **Healthcheck**: Built-in container healthcheck querying `GET /health` with Python standard library `urllib` (no external host dependencies).
 
 ---
@@ -71,6 +74,9 @@ cp .env.example .env
 | `API_BIND_IP` | `127.0.0.1` | Host interface IP for the API service. |
 | `API_PORT` | `8000` | Host port mapped to API container port 8000. |
 | `SARASWATI_ALLOWED_ORIGINS` | `'["http://localhost:5173"]'` | JSON array string of permitted CORS origins. |
+| `SARASWATI_DOCUMENT_STORAGE_ROOT` | `/var/lib/saraswati/documents` | Filesystem storage path for private uploaded document content. |
+| `SARASWATI_AUTH_SESSION_TTL_SECONDS` | `604800` | Opaque session lifetime in seconds (default 7 days). |
+| `SARASWATI_AUTH_BOOTSTRAP_TOKEN` | `""` | Secret token required for initial account setup via `POST /api/v1/auth/bootstrap`. Leaving unset disables bootstrap. |
 
 ### Security & Integration Rules
 
@@ -132,7 +138,7 @@ docker compose logs -f db
 # Stop containers without destroying volume data
 docker compose down
 
-# Stop containers and remove persistent volume data (fresh reset)
+# Stop containers and remove persistent volume data (db_data and document_data fresh reset)
 docker compose down -v
 ```
 
@@ -154,5 +160,29 @@ Key guarantees provided by `test-compose.sh`:
 - **Bounded readiness**: Polls health checks with strict 30-40 second timeouts.
 - **In-container health probe**: Queries `GET /health` inside the `api` container using Python standard library `urllib` without requiring Python, curl, or httpx on the host.
 - **Schema verification**: Inspects `alembic_version` (verifying `20261123_0007`) and confirms the presence of core schema tables (`users`, `concepts`, `concept_edges`, `lesson_plans`, `lesson_plan_memberships`, `learner_states`) via `psql` inside the `db` container.
-- **Volume persistence across restarts**: Inserts a test row, issues `compose restart`, waits for services to recover healthy status, and confirms the test row persists in PostgreSQL.
+- **Volume persistence across restarts**: Writes `.compose-persistence-marker` through the API container into `SARASWATI_DOCUMENT_STORAGE_ROOT`, inserts a test row into `users`, issues `compose restart`, waits for services to recover healthy status, and confirms both the PostgreSQL test row and the private document volume marker persist across service restart.
 - **Safe cleanup trap**: Cleans up only the test run's isolated resources (`compose down -v --remove-orphans`) and unique project image tag upon exit, error, or interruption. Never touches shared images or any other container, volume, network on the host.
+
+---
+
+## Isolated Native Smoke Backend Fixture Helper
+
+The helper script `deploy/with-native-smoke-backend.sh` launches an ephemeral Docker Compose environment for running verification commands against a live, pre-seeded backend on loopback:
+
+```bash
+deploy/with-native-smoke-backend.sh -- <command> [args...]
+```
+
+Key features and boundaries:
+- **Location agnostic**: Can be executed from any working directory.
+- **Strict socket isolation**: Strictly requires the default local Docker Unix socket (`unix:///var/run/docker.sock`); rejects remote `DOCKER_HOST` configurations and non-default Docker contexts.
+- **Isolated execution**: Allocates a unique Compose project name (`saraswati_smoke_<run_id>`) and unique image tag (`saraswati-api:smoke-<run_id>`) with its own containers, networks, and named volumes (`db_data`, `document_data`).
+- **Dynamic port allocation**: Sets `API_PORT=0` and loopback bind (`127.0.0.1`), eliminating host port conflicts with development services.
+- **Synthetic smoke seeding**: Automatically applies migrations, seeds a synthetic smoke test user account (`smoke_test_user` / `SmokeTestPassword123!`), and creates an initial test concept fixture directly in the database.
+- **Host reachability verification**: Bounded readiness check confirming `GET /health` is reachable from the host before invoking the callback.
+- **Injected environment**: Executes the callback command under a 180-second timeout with the following environment variables:
+  - `SARASWATI_SMOKE_ORIGIN`: Allocated loopback base URL (e.g. `http://127.0.0.1:<ephemeral-port>`).
+  - `SARASWATI_SMOKE_USERNAME`: Pre-seeded user account username.
+  - `SARASWATI_SMOKE_PASSWORD`: Pre-seeded user account password.
+  - `SARASWATI_SMOKE_CONCEPT_TITLE`: Seeded concept fixture title.
+- **Guaranteed teardown**: Traps exit and termination signals (`EXIT`, `INT`, `TERM`) to cleanly remove only the ephemeral project's containers, networks, volumes, and temporary image tags, preserving the callback's exact exit status.
