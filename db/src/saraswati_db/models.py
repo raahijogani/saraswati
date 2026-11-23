@@ -109,6 +109,12 @@ class User(Base):
         cascade="all, delete-orphan",
         foreign_keys="[DocumentChunk.owner_id]",
     )
+    artifacts: Mapped[list["Artifact"]] = relationship(
+        "Artifact",
+        back_populates="owner",
+        cascade="all, delete-orphan",
+        foreign_keys="[Artifact.owner_id]",
+    )
 
 
 class Concept(Base):
@@ -815,3 +821,218 @@ class DocumentChunk(Base):
 
 
 ExtractedDocumentChunk = DocumentChunk
+
+
+class ArtifactSourceType(str, enum.Enum):
+    """Artifact origin discriminator."""
+    GENERATED = "generated"
+    UPLOADED = "uploaded"
+
+
+class ArtifactKind(str, enum.Enum):
+    """Supported artifact categories."""
+    DOCUMENT = "document"
+    DIAGRAM = "diagram"
+    DEMONSTRATION = "demonstration"
+    VISUALIZATION = "visualization"
+    EXERCISE = "exercise"
+    NOTES = "notes"
+    INTERACTIVE_DEMONSTRATION = "interactive_demonstration"
+    ANIMATED_VISUALIZATION = "animated_visualization"
+    CODE = "code"
+
+
+class Artifact(Base):
+    """Owner-scoped versioned learning artifact metadata record."""
+    __tablename__ = "artifacts"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    artifact_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        nullable=False,
+        default=uuid.uuid4,
+    )
+    version: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default=text("1"),
+    )
+    concept_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        nullable=True,
+    )
+    session_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        nullable=True,
+    )
+    lesson_plan_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        nullable=True,
+    )
+    artifact_kind: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+    )
+    media_type: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+    )
+    byte_size: Mapped[int] = mapped_column(
+        BigInteger,
+        nullable=False,
+    )
+    sha256_digest: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+    )
+    storage_key: Mapped[str] = mapped_column(
+        String(1024),
+        nullable=False,
+    )
+    source_type: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=ArtifactSourceType.GENERATED.value,
+        server_default=text("'generated'"),
+    )
+    source_citation_ids: Mapped[list[str]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'"),
+    )
+    artifact_metadata: Mapped[Optional[dict[str, Any]]] = mapped_column(
+        "metadata",
+        JSONB(none_as_null=True),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    owner: Mapped["User"] = relationship(
+        "User",
+        back_populates="artifacts",
+        foreign_keys=[owner_id],
+    )
+    concept: Mapped[Optional["Concept"]] = relationship(
+        "Concept",
+        foreign_keys=[concept_id],
+    )
+    lesson_plan: Mapped[Optional["LessonPlan"]] = relationship(
+        "LessonPlan",
+        foreign_keys=[lesson_plan_id],
+    )
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["owner_id", "concept_id"],
+            ["concepts.owner_id", "concepts.id"],
+            name="fk_artifacts_concept",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["owner_id", "lesson_plan_id"],
+            ["lesson_plans.owner_id", "lesson_plans.id"],
+            name="fk_artifacts_lesson_plan",
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint("owner_id", "id", name="uq_artifacts_owner_id_id"),
+        UniqueConstraint("owner_id", "artifact_id", "version", name="uq_artifacts_owner_artifact_version"),
+        CheckConstraint(
+            "version >= 1 AND version <= 1000000",
+            name="ck_artifacts_version_range",
+        ),
+        CheckConstraint(
+            "artifact_kind IN ('document', 'diagram', 'demonstration', 'visualization', 'exercise', 'notes', 'interactive_demonstration', 'animated_visualization', 'code')",
+            name="ck_artifacts_artifact_kind",
+        ),
+        CheckConstraint(
+            "media_type IN ('application/pdf', 'text/plain', 'text/markdown', 'text/html', 'application/json', 'image/svg+xml', 'image/png', 'image/jpeg', 'image/webp')",
+            name="ck_artifacts_media_type",
+        ),
+        CheckConstraint(
+            "byte_size >= 1 AND byte_size <= 9223372036854775807",
+            name="ck_artifacts_byte_size_range",
+        ),
+        CheckConstraint(
+            "sha256_digest ~ '^[a-f0-9]{64}$'",
+            name="ck_artifacts_sha256_digest_format",
+        ),
+        CheckConstraint(
+            "length(storage_key) >= 1 AND length(storage_key) <= 1024",
+            name="ck_artifacts_storage_key_length",
+        ),
+        CheckConstraint(
+            "storage_key !~ '[[:cntrl:][:space:]]' "
+            "AND storage_key !~ '(^|/|\\\\)[.][.]($|/|\\\\)' "
+            "AND storage_key !~ '(^[/\\\\])|([/\\\\]$)'",
+            name="ck_artifacts_storage_key_safe",
+        ),
+        CheckConstraint(
+            "source_type IN ('generated', 'uploaded')",
+            name="ck_artifacts_source_type",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(source_citation_ids) = 'array'",
+            name="ck_artifacts_source_citation_ids_array",
+        ),
+        CheckConstraint(
+            "metadata IS NULL OR jsonb_typeof(metadata) IN ('object', 'null')",
+            name="ck_artifacts_metadata_object",
+        ),
+        Index("ix_artifacts_owner_id", "owner_id"),
+        Index("ix_artifacts_owner_artifact_id", "owner_id", "artifact_id"),
+        Index("ix_artifacts_owner_artifact_version", "owner_id", "artifact_id", "version"),
+        Index("ix_artifacts_owner_concept_id", "owner_id", "concept_id"),
+        Index("ix_artifacts_owner_session_id", "owner_id", "session_id"),
+        Index("ix_artifacts_owner_created_at", "owner_id", "created_at"),
+        Index("ix_artifacts_owner_kind", "owner_id", "artifact_kind"),
+    )
+
+    @property
+    def kind(self) -> str:
+        return self.artifact_kind
+
+    @property
+    def digest(self) -> str:
+        return self.sha256_digest
+
+    @property
+    def citation_ids(self) -> list[str]:
+        return self.source_citation_ids
+
+    @property
+    def provenance(self) -> list[str]:
+        return self.source_citation_ids
+
+    @property
+    def is_generated(self) -> bool:
+        return self.source_type == ArtifactSourceType.GENERATED.value
+
+    @property
+    def is_uploaded(self) -> bool:
+        return self.source_type == ArtifactSourceType.UPLOADED.value
+
+    @property
+    def lesson_id(self) -> Optional[uuid.UUID]:
+        return self.lesson_plan_id
