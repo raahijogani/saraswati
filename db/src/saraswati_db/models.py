@@ -97,6 +97,18 @@ class User(Base):
     documents: Mapped[list["Document"]] = relationship(
         "Document", back_populates="owner", cascade="all, delete-orphan"
     )
+    document_extraction_jobs: Mapped[list["DocumentExtractionJob"]] = relationship(
+        "DocumentExtractionJob",
+        back_populates="owner",
+        cascade="all, delete-orphan",
+        foreign_keys="[DocumentExtractionJob.owner_id]",
+    )
+    document_chunks: Mapped[list["DocumentChunk"]] = relationship(
+        "DocumentChunk",
+        back_populates="owner",
+        cascade="all, delete-orphan",
+        foreign_keys="[DocumentChunk.owner_id]",
+    )
 
 
 class Concept(Base):
@@ -488,6 +500,18 @@ class Document(Base):
     )
 
     owner: Mapped["User"] = relationship("User", back_populates="documents")
+    extraction_jobs: Mapped[list["DocumentExtractionJob"]] = relationship(
+        "DocumentExtractionJob",
+        back_populates="document",
+        cascade="all, delete-orphan",
+        foreign_keys="[DocumentExtractionJob.document_id]",
+    )
+    chunks: Mapped[list["DocumentChunk"]] = relationship(
+        "DocumentChunk",
+        back_populates="document",
+        cascade="all, delete-orphan",
+        foreign_keys="[DocumentChunk.document_id]",
+    )
 
     __table_args__ = (
         UniqueConstraint("owner_id", "id", name="uq_documents_owner_id_id"),
@@ -530,3 +554,264 @@ class Document(Base):
         Index("ix_documents_owner_id", "owner_id"),
         Index("ix_documents_owner_created_at", "owner_id", "created_at"),
     )
+
+
+class DocumentExtractionJobStatus(str, enum.Enum):
+    """Lifecycle statuses for document extraction jobs."""
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class DocumentExtractionJob(Base):
+    """Owner-scoped bounded document extraction job record."""
+    __tablename__ = "document_extraction_jobs"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("documents.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=DocumentExtractionJobStatus.QUEUED.value,
+        server_default=text("'queued'"),
+    )
+    attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    max_attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=3, server_default=text("3")
+    )
+    total_chunks: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    job_metadata: Mapped[Optional[dict[str, Any]]] = mapped_column(
+        "metadata", JSONB(none_as_null=True), nullable=True
+    )
+    error_code: Mapped[Optional[str]] = mapped_column(
+        String(64), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+    requested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    started_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    completed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    owner: Mapped["User"] = relationship(
+        "User",
+        back_populates="document_extraction_jobs",
+        foreign_keys=[owner_id],
+    )
+    document: Mapped["Document"] = relationship(
+        "Document",
+        back_populates="extraction_jobs",
+        foreign_keys=[document_id],
+    )
+    chunks: Mapped[list["DocumentChunk"]] = relationship(
+        "DocumentChunk",
+        back_populates="job",
+        cascade="all, delete-orphan",
+        foreign_keys="[DocumentChunk.job_id]",
+    )
+
+    __table_args__ = (
+        UniqueConstraint("owner_id", "id", name="uq_document_extraction_jobs_owner_id_id"),
+        CheckConstraint(
+            "status IN ('queued', 'running', 'completed', 'failed', 'cancelled')",
+            name="ck_document_extraction_jobs_status",
+        ),
+        CheckConstraint(
+            "attempts >= 0 AND attempts <= max_attempts",
+            name="ck_document_extraction_jobs_attempts_range",
+        ),
+        CheckConstraint(
+            "max_attempts >= 1 AND max_attempts <= 100",
+            name="ck_document_extraction_jobs_max_attempts_range",
+        ),
+        CheckConstraint(
+            "total_chunks >= 0 AND total_chunks <= 100000",
+            name="ck_document_extraction_jobs_total_chunks_range",
+        ),
+        CheckConstraint(
+            "started_at IS NULL OR started_at >= requested_at",
+            name="ck_document_extraction_jobs_started_at_after_requested_at",
+        ),
+        CheckConstraint(
+            "completed_at IS NULL OR completed_at >= requested_at",
+            name="ck_document_extraction_jobs_completed_at_after_requested_at",
+        ),
+        CheckConstraint(
+            "completed_at IS NULL OR started_at IS NULL OR completed_at >= started_at",
+            name="ck_document_extraction_jobs_completed_at_after_started_at",
+        ),
+        CheckConstraint(
+            "error_code IS NULL OR error_code ~ '^[a-z0-9_.-]{1,64}$'",
+            name="ck_document_extraction_jobs_error_code_format",
+        ),
+        CheckConstraint(
+            "metadata IS NULL OR jsonb_typeof(metadata) IN ('object', 'null')",
+            name="ck_document_extraction_jobs_metadata_object",
+        ),
+        Index("ix_document_extraction_jobs_owner_id", "owner_id"),
+        Index("ix_document_extraction_jobs_document_id", "document_id"),
+        Index("ix_document_extraction_jobs_owner_doc", "owner_id", "document_id"),
+        Index("ix_document_extraction_jobs_owner_status", "owner_id", "status"),
+        Index("ix_document_extraction_jobs_owner_created_at", "owner_id", "created_at"),
+        Index("ix_document_extraction_jobs_owner_requested_at", "owner_id", "requested_at"),
+    )
+
+    @property
+    def chunk_count(self) -> int:
+        return self.total_chunks
+
+
+class DocumentChunk(Base):
+    """Owner-scoped immutable extracted document chunk record."""
+    __tablename__ = "document_chunks"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("documents.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("document_extraction_jobs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    sequence_number: Mapped[int] = mapped_column(
+        Integer, nullable=False
+    )
+    text: Mapped[str] = mapped_column(
+        Text, nullable=False
+    )
+    page_number: Mapped[Optional[int]] = mapped_column(
+        Integer, nullable=True
+    )
+    section: Mapped[Optional[str]] = mapped_column(
+        String(500), nullable=True
+    )
+    start_char: Mapped[Optional[int]] = mapped_column(
+        Integer, nullable=True
+    )
+    end_char: Mapped[Optional[int]] = mapped_column(
+        Integer, nullable=True
+    )
+    citation_id: Mapped[str] = mapped_column(
+        String(255), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+    job: Mapped["DocumentExtractionJob"] = relationship(
+        "DocumentExtractionJob",
+        back_populates="chunks",
+        foreign_keys=[job_id],
+    )
+    document: Mapped["Document"] = relationship(
+        "Document",
+        back_populates="chunks",
+        foreign_keys=[document_id],
+    )
+    owner: Mapped["User"] = relationship(
+        "User",
+        back_populates="document_chunks",
+        foreign_keys=[owner_id],
+    )
+
+    __table_args__ = (
+        UniqueConstraint("owner_id", "id", name="uq_document_chunks_owner_id_id"),
+        UniqueConstraint("job_id", "sequence_number", name="uq_document_chunks_job_sequence"),
+        UniqueConstraint("job_id", "citation_id", name="uq_document_chunks_job_citation_id"),
+        CheckConstraint(
+            "sequence_number >= 0 AND sequence_number <= 1000000",
+            name="ck_document_chunks_sequence_range",
+        ),
+        CheckConstraint(
+            "length(text) >= 1 AND length(text) <= 65536",
+            name="ck_document_chunks_text_length",
+        ),
+        CheckConstraint(
+            "text !~ '^[[:space:]]*$'",
+            name="ck_document_chunks_text_non_empty",
+        ),
+        CheckConstraint(
+            "page_number IS NULL OR (page_number >= 1 AND page_number <= 100000)",
+            name="ck_document_chunks_page_number",
+        ),
+        CheckConstraint(
+            "section IS NULL OR (length(section) >= 1 AND length(section) <= 500)",
+            name="ck_document_chunks_section_length",
+        ),
+        CheckConstraint(
+            "(start_char IS NULL AND end_char IS NULL) OR (start_char >= 0 AND end_char >= start_char)",
+            name="ck_document_chunks_char_locators",
+        ),
+        CheckConstraint(
+            "length(citation_id) >= 1 AND length(citation_id) <= 255 AND citation_id !~ '[[:cntrl:][:space:]]'",
+            name="ck_document_chunks_citation_id_format",
+        ),
+        Index("ix_document_chunks_owner_id", "owner_id"),
+        Index("ix_document_chunks_document_id", "document_id"),
+        Index("ix_document_chunks_job_id", "job_id"),
+        Index("ix_document_chunks_job_seq", "job_id", "sequence_number"),
+        Index("ix_document_chunks_job_citation", "job_id", "citation_id"),
+        Index("ix_document_chunks_owner_doc", "owner_id", "document_id"),
+    )
+
+    @property
+    def chunk_index(self) -> int:
+        return self.sequence_number
+
+    @property
+    def sequence(self) -> int:
+        return self.sequence_number
+
+    @property
+    def text_content(self) -> str:
+        return self.text
+
+
+ExtractedDocumentChunk = DocumentChunk
