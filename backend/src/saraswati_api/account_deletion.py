@@ -780,26 +780,24 @@ def execute_account_deletion(
     ) or 0
     deleted_counts["users"] = user_count
 
-    # Execute database cascade strictly scoped to owner_id
-    user = valid_session.get(User, valid_owner_id)
-    if user is not None:
-        valid_session.delete(user)
-    else:
-        # Fallback in case User record was detached or missing
-        valid_session.execute(delete(Artifact).where(Artifact.owner_id == valid_owner_id))
-        valid_session.execute(delete(DocumentChunk).where(DocumentChunk.owner_id == valid_owner_id))
-        valid_session.execute(delete(DocumentExtractionJob).where(DocumentExtractionJob.owner_id == valid_owner_id))
-        valid_session.execute(delete(Document).where(Document.owner_id == valid_owner_id))
-        valid_session.execute(delete(AgentMessage).where(AgentMessage.owner_id == valid_owner_id))
-        valid_session.execute(delete(AgentSharedState).where(AgentSharedState.owner_id == valid_owner_id))
-        valid_session.execute(delete(AgentJob).where(AgentJob.owner_id == valid_owner_id))
-        valid_session.execute(delete(LearnerState).where(LearnerState.owner_id == valid_owner_id))
-        valid_session.execute(delete(LessonPlanMembership).where(LessonPlanMembership.owner_id == valid_owner_id))
-        valid_session.execute(delete(LessonPlan).where(LessonPlan.owner_id == valid_owner_id))
-        valid_session.execute(delete(ConceptEdge).where(ConceptEdge.owner_id == valid_owner_id))
-        valid_session.execute(delete(Concept).where(Concept.owner_id == valid_owner_id))
-        valid_session.execute(delete(AuthSession).where(AuthSession.user_id == valid_owner_id))
-        valid_session.execute(delete(AuthCredential).where(AuthCredential.user_id == valid_owner_id))
+    # Execute explicit owner-scoped SQL deletes in dependency order. Avoid deleting
+    # the User ORM instance first: relationship cascades plus database cascades can
+    # otherwise issue duplicate DELETEs and produce misleading row-count warnings.
+    valid_session.execute(delete(AgentMessage).where(AgentMessage.owner_id == valid_owner_id))
+    valid_session.execute(delete(AgentSharedState).where(AgentSharedState.owner_id == valid_owner_id))
+    valid_session.execute(delete(AgentJob).where(AgentJob.owner_id == valid_owner_id))
+    valid_session.execute(delete(Artifact).where(Artifact.owner_id == valid_owner_id))
+    valid_session.execute(delete(DocumentChunk).where(DocumentChunk.owner_id == valid_owner_id))
+    valid_session.execute(delete(DocumentExtractionJob).where(DocumentExtractionJob.owner_id == valid_owner_id))
+    valid_session.execute(delete(Document).where(Document.owner_id == valid_owner_id))
+    valid_session.execute(delete(LearnerState).where(LearnerState.owner_id == valid_owner_id))
+    valid_session.execute(delete(LessonPlanMembership).where(LessonPlanMembership.owner_id == valid_owner_id))
+    valid_session.execute(delete(LessonPlan).where(LessonPlan.owner_id == valid_owner_id))
+    valid_session.execute(delete(ConceptEdge).where(ConceptEdge.owner_id == valid_owner_id))
+    valid_session.execute(delete(Concept).where(Concept.owner_id == valid_owner_id))
+    valid_session.execute(delete(AuthSession).where(AuthSession.user_id == valid_owner_id))
+    valid_session.execute(delete(AuthCredential).where(AuthCredential.user_id == valid_owner_id))
+    valid_session.execute(delete(User).where(User.id == valid_owner_id))
 
     # Flush database operations to stage mutations without committing
     valid_session.flush()
