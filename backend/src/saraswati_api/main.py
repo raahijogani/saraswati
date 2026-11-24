@@ -26,6 +26,7 @@ from saraswati_api.lesson_plan_routes import create_lesson_plan_read_router
 from saraswati_api.lesson_plan_subgraph_routes import (
     create_lesson_plan_subgraph_router,
 )
+from saraswati_api.planning_job_routes import create_planning_job_router
 
 DEFAULT_ALLOWED_ORIGINS: list[str] = ["http://localhost:5173"]
 
@@ -173,6 +174,12 @@ def create_app(
     )
     application.include_router(
         create_agent_job_event_router(
+            require_principal=application.state.auth_principal_dependency,
+            get_session_factory=get_session_factory,
+        )
+    )
+    application.include_router(
+        create_planning_job_router(
             require_principal=application.state.auth_principal_dependency,
             get_session_factory=get_session_factory,
         )
