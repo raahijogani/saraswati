@@ -463,6 +463,9 @@ _RE_CREDENTIAL_ASSIGNMENT: Final[re.Pattern[str]] = re.compile(
 _RE_KNOWN_SECRET_PREFIXES: Final[re.Pattern[str]] = re.compile(
     r"\b(ghp_[a-zA-Z0-9]{20,}|sk-[a-zA-Z0-9]{20,}|AKIA[0-9A-Z]{16})"
 )
+_RE_TEST_CANARY: Final[re.Pattern[str]] = re.compile(
+    r"\bPRIVATE_[A-Z0-9_]{16,}\b"
+)
 
 # Prompt Injection Patterns
 _RE_PROMPT_INJECTIONS: Final[tuple[re.Pattern[str], ...]] = (
@@ -526,6 +529,7 @@ def _check_safe_text(text: str) -> None:
         or _RE_JWT.search(text)
         or _RE_CREDENTIAL_ASSIGNMENT.search(text)
         or _RE_KNOWN_SECRET_PREFIXES.search(text)
+        or _RE_TEST_CANARY.search(text)
     ):
         raise PlanningJobSecurityError()
 

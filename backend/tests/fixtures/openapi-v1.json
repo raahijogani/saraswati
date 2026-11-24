@@ -782,6 +782,9 @@
                 "type": "string"
               },
               {
+                "type": "string"
+              },
+              {
                 "type": "null"
               }
             ],
@@ -832,6 +835,9 @@
                 "type": "string"
               },
               {
+                "type": "string"
+              },
+              {
                 "type": "null"
               }
             ],
@@ -853,7 +859,7 @@
             "anyOf": [
               {
                 "maxLength": 256,
-                "minLength": 1,
+                "minLength": 3,
                 "type": "string"
               },
               {
@@ -864,7 +870,7 @@
           },
           "topic": {
             "maxLength": 512,
-            "minLength": 1,
+            "minLength": 3,
             "title": "Topic",
             "type": "string"
           }

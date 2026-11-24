@@ -601,7 +601,10 @@ def _extract_or_validate_serialized_state(
             )
             if state.job_id != expected_job_id:
                 raise PlanningJobStateValidationError(ERROR_INVALID_PLANNING_DATA) from None
-            return state.to_json()
+            canonical = state.to_json()
+            if len(canonical) > MAX_SERIALIZED_STATE_CHARS:
+                raise PlanningJobStateValidationError(ERROR_INVALID_PLANNING_DATA) from None
+            return canonical
         except Exception:
             raise PlanningJobStateValidationError(ERROR_INVALID_PLANNING_DATA) from None
 
@@ -660,6 +663,14 @@ def _extract_or_validate_checkpoint(val: Any, expected_owner_id: UUID) -> Option
             cp_json = json.dumps(d, sort_keys=True)
             cp = _pjc.deserialize_checkpoint(cp_json, expected_owner_id=expected_owner_id)
             d = json.loads(cp.to_json())
+            # The planning contract's event `payload` key is a safe, typed field;
+            # do not run it through the generic metadata forbidden-key filter.
+            canonical_bytes = len(json.dumps(d, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+            if canonical_bytes > MAX_PAYLOAD_SIZE_BYTES:
+                raise PlanningJobStateValidationError(ERROR_INVALID_PLANNING_DATA) from None
+            return d
+        except PlanningJobStateRepositoryError:
+            raise
         except Exception:
             raise PlanningJobStateValidationError(ERROR_INVALID_PLANNING_DATA) from None
     else:
@@ -876,6 +887,7 @@ class PlanningJobStateRepository:
         serialized_state: Optional[str | Any] = None,
         planning_metadata: Optional[dict[str, Any]] = None,
         stop_reason: Optional[str] = None,
+        clear_stop_reason: bool = False,
         error_code: Optional[str] = None,
         error_message: Optional[str] = None,
         expected_version: Optional[int] = None,
@@ -936,7 +948,9 @@ class PlanningJobStateRepository:
                 planning_metadata, "planning_metadata", max_entries=MAX_METADATA_ENTRIES
             )
 
-        if stop_reason is not None:
+        if clear_stop_reason:
+            model.stop_reason = None
+        elif stop_reason is not None:
             model.stop_reason = _validate_stop_reason(stop_reason)
 
         if error_code is not None:

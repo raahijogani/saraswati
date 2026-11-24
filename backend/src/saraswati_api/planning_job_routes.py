@@ -16,10 +16,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.responses import JSONResponse
 
 from saraswati_api.auth.schemas import AuthPrincipalResponse
+from saraswati_api.auth.service import AuthServiceError
 from saraswati_api.graph_cursors import (
     GraphCursorError,
     decode_graph_cursor,
@@ -105,6 +107,20 @@ _CANONICAL_UUID_RE: Final[re.Pattern[str]] = re.compile(
 _CURSOR_PREFIX: Final[str] = "c1."
 _CURSOR_PREFIX_LEN: Final[int] = 3
 
+def _coerce_uuid_input(value: UUID | str | None) -> UUID | None:
+    if value is None:
+        return None
+    if isinstance(value, UUID):
+        return value
+    try:
+        parsed = UUID(value)
+    except (TypeError, ValueError):
+        raise PlanningJobValidationError() from None
+    if str(parsed) != value:
+        raise PlanningJobValidationError()
+    return parsed
+
+
 PlanningStageLiteral = Literal[
     "target_resolution",
     "frontier_expansion",
@@ -176,18 +192,18 @@ class CreatePlanningJobRequest(BaseModel):
         hide_input_in_errors=True,
     )
 
-    topic: str = Field(..., min_length=MIN_TOPIC_CHARS, max_length=MAX_TOPIC_CHARS)
+    topic: str = Field(..., min_length=3, max_length=MAX_TOPIC_CHARS)
     max_turns: StrictInt | None = Field(default=None, ge=1, le=10000)
     max_requested_output_tokens: StrictInt | None = Field(
         default=None, ge=1, le=10000000
     )
-    target_concept_id: UUID | None = None
+    target_concept_id: UUID | str | None = None
     target_concept_key: str | None = Field(default=None, max_length=128)
     target_concept_title: str | None = Field(
-        default=None, min_length=MIN_TITLE_CHARS, max_length=MAX_TITLE_CHARS
+        default=None, min_length=3, max_length=MAX_TITLE_CHARS
     )
     planning_metadata: dict[str, Any] | None = None
-    job_id: UUID | None = None
+    job_id: UUID | str | None = None
 
 
 class CancelPlanningJobRequest(BaseModel):
@@ -612,6 +628,12 @@ class PlanningJobRoute(APIRoute):
                 for header, value in _NO_CACHE.items():
                     response.headers[header] = value
                 return response
+            except AuthServiceError:
+                return JSONResponse(
+                    status_code=503,
+                    content={"detail": _AUTH_UNAVAILABLE_MESSAGE},
+                    headers=_NO_CACHE,
+                )
             except RequestValidationError:
                 return JSONResponse(
                     status_code=400,
@@ -829,7 +851,7 @@ def create_planning_job_router(
                 role="planner",
                 max_turns=max_turns,
                 max_requested_output_tokens=max_tokens,
-                job_id=body.job_id,
+                job_id=_coerce_uuid_input(body.job_id),
             )
 
             # 2. Create durable planning state and checkpoint separately
@@ -846,7 +868,7 @@ def create_planning_job_router(
                 topic=contract_state.topic,
                 status=contract_state.status,
                 current_stage=contract_state.current_stage,
-                target_concept_id=body.target_concept_id,
+                target_concept_id=_coerce_uuid_input(body.target_concept_id),
                 target_concept_key=body.target_concept_key,
                 target_concept_title=body.target_concept_title,
                 progress=contract_state.progress,
@@ -864,7 +886,7 @@ def create_planning_job_router(
                 topic=body.topic,
                 status="queued",
                 current_stage="target_resolution",
-                target_concept_id=body.target_concept_id,
+                target_concept_id=_coerce_uuid_input(body.target_concept_id),
                 target_concept_key=body.target_concept_key,
                 target_concept_title=body.target_concept_title,
                 progress=contract_state.progress.to_dict(),
@@ -887,7 +909,7 @@ def create_planning_job_router(
                 detail=_INVALID_REQUEST_MESSAGE,
                 headers=_NO_CACHE,
             ) from None
-        except (PlanningJobStateConflictError,):
+        except (PlanningJobStateConflictError, IntegrityError):
             session.rollback()
             raise HTTPException(
                 status_code=409, detail=_CONFLICT_MESSAGE, headers=_NO_CACHE
@@ -1310,11 +1332,14 @@ def create_planning_job_router(
                         snapshot.serialized_state,
                         expected_owner_id=principal.user_id,
                     )
+                    cancel_reason = (
+                        PlanningStopReason(body.reason)
+                        if body and body.reason in PlanningStopReason
+                        else PlanningStopReason.USER_CANCELLED
+                    )
                     contract_state, cancel_ev = cancel_planning_job(
                         contract_state,
-                        reason=body.reason
-                        if (body and body.reason)
-                        else PlanningStopReason.USER_CANCELLED,
+                        reason=cancel_reason,
                     )
                     serialized_state = contract_state.to_json()
                 except PlanningJobStateError:
@@ -1583,6 +1608,7 @@ def create_planning_job_router(
                 job_id=parsed_id,
                 status="running",
                 stop_reason=None,
+                clear_stop_reason=True,
                 progress=body.progress if (body and body.progress) else None,
                 serialized_state=serialized_state,
                 expected_version=body.expected_version
