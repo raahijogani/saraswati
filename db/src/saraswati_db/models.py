@@ -127,6 +127,12 @@ class User(Base):
         cascade="all, delete-orphan",
         foreign_keys="[AgentMessage.owner_id]",
     )
+    planning_job_states: Mapped[list["PlanningJobState"]] = relationship(
+        "PlanningJobState",
+        back_populates="owner",
+        cascade="all, delete-orphan",
+        foreign_keys="[PlanningJobState.owner_id]",
+    )
 
 
 class Concept(Base):
@@ -421,6 +427,14 @@ class AgentJob(Base):
     )
 
     owner: Mapped["User"] = relationship("User", back_populates="agent_jobs")
+    planning_state: Mapped[Optional["PlanningJobState"]] = relationship(
+        "PlanningJobState",
+        back_populates="job",
+        uselist=False,
+        cascade="all, delete-orphan",
+        foreign_keys="[PlanningJobState.job_id]",
+        primaryjoin="PlanningJobState.job_id == AgentJob.id",
+    )
 
     __table_args__ = (
         UniqueConstraint("owner_id", "id", name="uq_agent_jobs_owner_id_id"),
@@ -1270,4 +1284,160 @@ class AgentMessage(Base):
         Index("ix_agent_messages_owner_status", "owner_id", "status"),
         Index("ix_agent_messages_owner_concept_id", "owner_id", "concept_id"),
         Index("ix_agent_messages_owner_created_at", "owner_id", "created_at"),
+    )
+
+
+class PlanningJobState(Base):
+    """Owner-scoped durable planning job state and checkpoint record."""
+    __tablename__ = "planning_job_states"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        nullable=False,
+    )
+    version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=text("1")
+    )
+    schema_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=text("1")
+    )
+    status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="queued",
+        server_default=text("'queued'"),
+    )
+    current_stage: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="target_resolution",
+        server_default=text("'target_resolution'"),
+    )
+    topic: Mapped[str] = mapped_column(String(512), nullable=False)
+    target_concept_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
+    target_concept_key: Mapped[Optional[str]] = mapped_column(
+        String(128), nullable=True
+    )
+    target_concept_title: Mapped[Optional[str]] = mapped_column(
+        String(256), nullable=True
+    )
+    stop_reason: Mapped[Optional[str]] = mapped_column(
+        String(64), nullable=True
+    )
+    error_code: Mapped[Optional[str]] = mapped_column(
+        String(64), nullable=True
+    )
+    error_message: Mapped[Optional[str]] = mapped_column(
+        String(256), nullable=True
+    )
+    progress: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'")
+    )
+    checkpoint_data: Mapped[Optional[dict[str, Any]]] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
+    serialized_state: Mapped[Optional[str]] = mapped_column(
+        Text, nullable=True
+    )
+    planning_metadata: Mapped[Optional[dict[str, Any]]] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    owner: Mapped["User"] = relationship(
+        "User",
+        back_populates="planning_job_states",
+        foreign_keys=[owner_id],
+    )
+    job: Mapped["AgentJob"] = relationship(
+        "AgentJob",
+        back_populates="planning_state",
+        foreign_keys=[job_id],
+        primaryjoin="PlanningJobState.job_id == AgentJob.id",
+    )
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["owner_id", "job_id"],
+            ["agent_jobs.owner_id", "agent_jobs.id"],
+            name="fk_planning_job_states_job",
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint("owner_id", "id", name="uq_planning_job_states_owner_id_id"),
+        UniqueConstraint("owner_id", "job_id", name="uq_planning_job_states_owner_job"),
+        UniqueConstraint("job_id", name="uq_planning_job_states_job_id"),
+        CheckConstraint(
+            "version >= 1 AND version <= 1000000",
+            name="ck_planning_job_states_version_range",
+        ),
+        CheckConstraint(
+            "schema_version = 1",
+            name="ck_planning_job_states_schema_version",
+        ),
+        CheckConstraint(
+            "status IN ('queued', 'running', 'paused', 'completed', 'failed', 'cancelled')",
+            name="ck_planning_job_states_status",
+        ),
+        CheckConstraint(
+            "current_stage IN ('target_resolution', 'frontier_expansion', 'knowledge_boundary', 'pruning', 'finalization')",
+            name="ck_planning_job_states_stage",
+        ),
+        CheckConstraint(
+            "length(topic) >= 1 AND length(topic) <= 512",
+            name="ck_planning_job_states_topic_length",
+        ),
+        CheckConstraint(
+            "target_concept_title IS NULL OR (length(target_concept_title) >= 1 AND length(target_concept_title) <= 256)",
+            name="ck_planning_job_states_title_length",
+        ),
+        CheckConstraint(
+            "error_code IS NULL OR error_code ~ '^[a-z0-9_.-]{1,64}$'",
+            name="ck_planning_job_states_error_code",
+        ),
+        CheckConstraint(
+            "error_message IS NULL OR length(error_message) <= 256",
+            name="ck_planning_job_states_error_msg",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(progress) = 'object'",
+            name="ck_planning_job_states_progress_object",
+        ),
+        CheckConstraint(
+            "checkpoint_data IS NULL OR jsonb_typeof(checkpoint_data) IN ('object', 'null')",
+            name="ck_planning_job_states_checkpoint_object",
+        ),
+        CheckConstraint(
+            "planning_metadata IS NULL OR jsonb_typeof(planning_metadata) IN ('object', 'null')",
+            name="ck_planning_job_states_metadata_object",
+        ),
+        CheckConstraint(
+            "serialized_state IS NULL OR length(serialized_state) <= 65536",
+            name="ck_planning_job_states_serialized_length",
+        ),
+        Index("ix_planning_job_states_owner_id", "owner_id"),
+        Index("ix_planning_job_states_owner_job", "owner_id", "job_id"),
+        Index("ix_planning_job_states_owner_status", "owner_id", "status"),
+        Index("ix_planning_job_states_owner_created_at", "owner_id", "created_at"),
+        Index("ix_planning_job_states_owner_updated_at", "owner_id", "updated_at"),
     )
