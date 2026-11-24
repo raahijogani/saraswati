@@ -300,6 +300,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/planning-jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Jobs Endpoint */
+        get: operations["list_jobs_endpoint_api_v1_planning_jobs_get"];
+        put?: never;
+        /** Create Job Endpoint */
+        post: operations["create_job_endpoint_api_v1_planning_jobs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/planning-jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Job Endpoint */
+        get: operations["get_job_endpoint_api_v1_planning_jobs__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/planning-jobs/{job_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Job Endpoint */
+        post: operations["cancel_job_endpoint_api_v1_planning_jobs__job_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/planning-jobs/{job_id}/checkpoint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Checkpoint Job Endpoint */
+        post: operations["checkpoint_job_endpoint_api_v1_planning_jobs__job_id__checkpoint_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/planning-jobs/{job_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Events Endpoint */
+        get: operations["get_events_endpoint_api_v1_planning_jobs__job_id__events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/planning-jobs/{job_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pause Job Endpoint */
+        post: operations["pause_job_endpoint_api_v1_planning_jobs__job_id__pause_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/planning-jobs/{job_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resume Job Endpoint */
+        post: operations["resume_job_endpoint_api_v1_planning_jobs__job_id__resume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -548,6 +668,42 @@ export interface components {
             user: components["schemas"]["AuthPrincipalResponse"];
         };
         /**
+         * CancelPlanningJobRequest
+         * @description Strict request payload for cancelling a planning job.
+         */
+        CancelPlanningJobRequest: {
+            /** Expected Version */
+            expected_version?: number | null;
+            /** Reason */
+            reason?: string | null;
+        };
+        /**
+         * CheckpointPlanningJobRequest
+         * @description Strict request payload for recording a versioned checkpoint snapshot.
+         */
+        CheckpointPlanningJobRequest: {
+            /** Checkpoint */
+            checkpoint?: {
+                [key: string]: unknown;
+            } | null;
+            /** Checkpoint Data */
+            checkpoint_data?: {
+                [key: string]: unknown;
+            } | null;
+            /** Current Stage */
+            current_stage?: ("target_resolution" | "frontier_expansion" | "knowledge_boundary" | "pruning" | "finalization") | null;
+            /** Expected Version */
+            expected_version?: number | null;
+            /** Progress */
+            progress?: {
+                [key: string]: unknown;
+            } | null;
+            /** Status */
+            status?: ("queued" | "running" | "paused" | "completed" | "failed" | "cancelled") | null;
+            /** Stop Reason */
+            stop_reason?: string | null;
+        };
+        /**
          * ConceptDetailResponse
          * @description Detailed concept projection response model including description.
          */
@@ -599,6 +755,30 @@ export interface components {
              * @enum {string}
              */
             role: "planner" | "prober" | "teacher" | "assessor";
+        };
+        /**
+         * CreatePlanningJobRequest
+         * @description Strict request payload for creating a planning job.
+         */
+        CreatePlanningJobRequest: {
+            /** Job Id */
+            job_id?: string | null;
+            /** Max Requested Output Tokens */
+            max_requested_output_tokens?: number | null;
+            /** Max Turns */
+            max_turns?: number | null;
+            /** Planning Metadata */
+            planning_metadata?: {
+                [key: string]: unknown;
+            } | null;
+            /** Target Concept Id */
+            target_concept_id?: string | null;
+            /** Target Concept Key */
+            target_concept_key?: string | null;
+            /** Target Concept Title */
+            target_concept_title?: string | null;
+            /** Topic */
+            topic: string;
         };
         /**
          * DocumentErrorResponse
@@ -810,6 +990,311 @@ export interface components {
             target_concept_id: string;
             /** Title */
             title: string;
+        };
+        /**
+         * PausePlanningJobRequest
+         * @description Strict request payload for pausing a running planning job.
+         */
+        PausePlanningJobRequest: {
+            /** Expected Version */
+            expected_version?: number | null;
+            /** Reason */
+            reason?: string | null;
+        };
+        /**
+         * PlanningJobErrorResponse
+         * @description Structured error response for planning job endpoints.
+         */
+        PlanningJobErrorResponse: {
+            /**
+             * Detail
+             * @enum {string}
+             */
+            detail: "Invalid planning-job request" | "Authentication required" | "Authentication unavailable" | "Planning job not found" | "Planning job conflict" | "Planning jobs unavailable";
+        };
+        /**
+         * PlanningJobEventPageResponse
+         * @description Paginated collection of planning job lifecycle event projections.
+         */
+        PlanningJobEventPageResponse: {
+            /** Items */
+            items: components["schemas"]["PlanningJobEventResponse"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /**
+         * PlanningJobEventResponse
+         * @description Strict projection of an ordered lifecycle event in a planning job.
+         */
+        PlanningJobEventResponse: {
+            /** Created At Utc */
+            created_at_utc: string;
+            /**
+             * Event Id
+             * Format: uuid
+             */
+            event_id: string;
+            /**
+             * Event Kind
+             * @enum {string}
+             */
+            event_kind: "queued" | "started" | "stage_started" | "progress" | "stage_completed" | "paused" | "resumed" | "completed" | "failed" | "cancelled";
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            payload: components["schemas"]["SafeEventPayloadResponse"];
+            /**
+             * Schema Version
+             * @default 1
+             */
+            schema_version: number;
+            /** Sequence Number */
+            sequence_number: number;
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "target_resolution" | "frontier_expansion" | "knowledge_boundary" | "pruning" | "finalization";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "paused" | "completed" | "failed" | "cancelled";
+        };
+        /**
+         * PlanningJobPageResponse
+         * @description Paginated collection of planning job projections.
+         */
+        PlanningJobPageResponse: {
+            /** Items */
+            items: components["schemas"]["PlanningJobResponse"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /**
+         * PlanningJobResponse
+         * @description Safe projection of a durable planning job state record.
+         */
+        PlanningJobResponse: {
+            /** Checkpoint */
+            checkpoint?: {
+                [key: string]: unknown;
+            } | null;
+            /** Checkpoint Data */
+            checkpoint_data?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Current Stage
+             * @enum {string}
+             */
+            current_stage: "target_resolution" | "frontier_expansion" | "knowledge_boundary" | "pruning" | "finalization";
+            /** Error Code */
+            error_code?: string | null;
+            /** Error Message */
+            error_message?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /** Metadata */
+            metadata?: {
+                [key: string]: unknown;
+            } | null;
+            /** Planning Metadata */
+            planning_metadata?: {
+                [key: string]: unknown;
+            } | null;
+            progress: components["schemas"]["SafeProgressResponse"];
+            /** Schema Version */
+            schema_version: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "paused" | "completed" | "failed" | "cancelled";
+            /** Stop Reason */
+            stop_reason?: string | null;
+            /** Target Concept Id */
+            target_concept_id?: string | null;
+            /** Target Concept Key */
+            target_concept_key?: string | null;
+            /** Target Concept Title */
+            target_concept_title?: string | null;
+            /** Topic */
+            topic: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Version */
+            version: number;
+        };
+        /**
+         * ResumePlanningJobRequest
+         * @description Strict request payload for resuming a paused planning job.
+         */
+        ResumePlanningJobRequest: {
+            /** Expected Version */
+            expected_version?: number | null;
+            /** Progress */
+            progress?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /**
+         * SafeEventPayloadResponse
+         * @description Strict projection of a safe, bounded planning event payload.
+         */
+        SafeEventPayloadResponse: {
+            /** Error Code */
+            error_code?: string | null;
+            /** Error Message */
+            error_message?: string | null;
+            /**
+             * Metadata
+             * @default {}
+             */
+            metadata: {
+                [key: string]: string | number | boolean;
+            };
+            /**
+             * Pending Probes
+             * @default []
+             */
+            pending_probes: components["schemas"]["SafeProbeResponse"][];
+            progress: components["schemas"]["SafeProgressResponse"];
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "target_resolution" | "frontier_expansion" | "knowledge_boundary" | "pruning" | "finalization";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "paused" | "completed" | "failed" | "cancelled";
+            /** Stop Reason */
+            stop_reason?: string | null;
+        };
+        /**
+         * SafeProbeResponse
+         * @description Safe descriptor of a diagnostic probe for frontend presentation.
+         */
+        SafeProbeResponse: {
+            /** Format */
+            format: string;
+            /**
+             * Node Id
+             * Format: uuid
+             */
+            node_id: string;
+            /** Probe Id */
+            probe_id: string;
+            /**
+             * Requires Reasoning
+             * @default false
+             */
+            requires_reasoning: boolean;
+            /** Target Dimension */
+            target_dimension?: string | null;
+        };
+        /**
+         * SafeProgressResponse
+         * @description Strict projection of bounded numeric planning progress and stop reason.
+         */
+        SafeProgressResponse: {
+            /**
+             * Completed Probes Count
+             * @default 0
+             */
+            completed_probes_count: number;
+            /**
+             * Discovered Nodes Count
+             * @default 0
+             */
+            discovered_nodes_count: number;
+            /**
+             * Final Edges Count
+             * @default 0
+             */
+            final_edges_count: number;
+            /**
+             * Final Nodes Count
+             * @default 0
+             */
+            final_nodes_count: number;
+            /**
+             * Frontier Nodes Count
+             * @default 0
+             */
+            frontier_nodes_count: number;
+            /**
+             * Iterations
+             * @default 0
+             */
+            iterations: number;
+            /**
+             * Known Nodes Count
+             * @default 0
+             */
+            known_nodes_count: number;
+            /**
+             * Merged Nodes Count
+             * @default 0
+             */
+            merged_nodes_count: number;
+            /**
+             * Overall Progress Percent
+             * @default 0
+             */
+            overall_progress_percent: number;
+            /**
+             * Pending Probes Count
+             * @default 0
+             */
+            pending_probes_count: number;
+            /**
+             * Prerequisite Edges Count
+             * @default 0
+             */
+            prerequisite_edges_count: number;
+            /**
+             * Pruned Nodes Count
+             * @default 0
+             */
+            pruned_nodes_count: number;
+            /**
+             * Stage Progress Percent
+             * @default 0
+             */
+            stage_progress_percent: number;
+            /** Stop Reason */
+            stop_reason?: string | null;
+            /**
+             * Uncertain Nodes Count
+             * @default 0
+             */
+            uncertain_nodes_count: number;
+            /**
+             * Unknown Nodes Count
+             * @default 0
+             */
+            unknown_nodes_count: number;
         };
     };
     responses: never;
@@ -2542,6 +3027,656 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LessonPlanErrorResponse"];
+                };
+            };
+        };
+    };
+    list_jobs_endpoint_api_v1_planning_jobs_get: {
+        parameters: {
+            query?: {
+                /** @description Maximum number of planning job projections to return (1 to 500). */
+                limit?: number;
+                /** @description Opaque pagination cursor from a previous page. */
+                cursor?: string;
+                /** @description Optional exact status filter. */
+                status?: "cancelled" | "completed" | "failed" | "paused" | "queued" | "running";
+                /** @description Optional exact stage filter. */
+                stage?: "finalization" | "frontier_expansion" | "knowledge_boundary" | "pruning" | "target_resolution";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobPageResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+        };
+    };
+    create_job_endpoint_api_v1_planning_jobs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePlanningJobRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+        };
+    };
+    get_job_endpoint_api_v1_planning_jobs__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID job identifier. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+        };
+    };
+    cancel_job_endpoint_api_v1_planning_jobs__job_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID job identifier to cancel. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CancelPlanningJobRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+        };
+    };
+    checkpoint_job_endpoint_api_v1_planning_jobs__job_id__checkpoint_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID job identifier to checkpoint. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CheckpointPlanningJobRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+        };
+    };
+    get_events_endpoint_api_v1_planning_jobs__job_id__events_get: {
+        parameters: {
+            query?: {
+                /** @description Maximum number of event projections to return (1 to 500). */
+                limit?: number;
+                /** @description Opaque pagination cursor from a previous page. */
+                cursor?: string;
+                /** @description Optional lower bound sequence number filter. */
+                after_sequence?: number;
+                /** @description Optional exact stage filter. */
+                stage?: "finalization" | "frontier_expansion" | "knowledge_boundary" | "pruning" | "target_resolution";
+                /** @description Optional exact status filter. */
+                status?: "cancelled" | "completed" | "failed" | "paused" | "queued" | "running";
+            };
+            header?: never;
+            path: {
+                /** @description UUID job identifier. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobEventPageResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+        };
+    };
+    pause_job_endpoint_api_v1_planning_jobs__job_id__pause_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID job identifier to pause. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PausePlanningJobRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+        };
+    };
+    resume_job_endpoint_api_v1_planning_jobs__job_id__resume_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID job identifier to resume. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResumePlanningJobRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningJobErrorResponse"];
                 };
             };
         };
