@@ -2,7 +2,7 @@
 
 This tooling supervises development workers, not the application's runtime AI.
 The coordinator owns Beads assignments, architecture, review, tests and local
-integration. Workers use explicit Gemini models through the installed `agy` CLI.
+integration. Workers use explicit Gemini models through the installed `agy` CLI. New implementation workers default to `gemini-4-hydrogen-high`; use `gemini-4-hydrogen-xhigh` only for unusually difficult security, concurrency or architecture work, and lower Hydrogen tiers for mechanical tasks. An authenticated GitHub Copilot CLI account may be used as a fallback with `scripts/copilot_worker.py` and manifest model `copilot-auto`; Student accounts generally expose automatic routing rather than a selectable hosted model.
 
 ## Completion monitoring
 
@@ -23,7 +23,7 @@ The ignored `.pi/worker-state/manifest.json` has this shape:
     "bead": "saraswati-example",
     "branch": "task-branch",
     "worktree": "/absolute/path/to/task-worktree",
-    "model": "gemini-3.8-flash-high",
+    "model": "gemini-4-hydrogen-high",
     "scopes": ["backend/src/saraswati_api/example/**"],
     "timeoutSeconds": 900,
     "deadlineMs": 2000000000000,
@@ -70,8 +70,7 @@ independent Gemini workers. Usage reporting is periodic and can lag; this is a
 guard on observed usage, not a hard provider-side cap.
 
 After the recorded reset time, a fresh reading below 98% with a later reset time
-wakes the coordinator and replays unreviewed completions. The 49% weekly safety
-margin and missing or stale telemetry still block work. `/worker-monitor pause`
+wakes the coordinator and replays unreviewed completions. Missing or stale five-hour telemetry still blocks work. `/worker-monitor pause`
 disables automatic resumption; `/worker-monitor claim` removes the manual pause
 but does not bypass quota checks. Keep the host and Pi running for automatic
 wakeups. A reload or restart of the same Pi session preserves the pause record.
@@ -94,7 +93,7 @@ through this provider. A successful model listing or process exit code does not
 prove inference: inspect the final assistant `stopReason` and actual response.
 
 Set `PI_AGY_COMMAND=/usr/sbin/agy` and a separate, absolute `PI_AGY_HOME` under
-ignored `.pi/worker-state/` for **each** concurrent Pi worker. Create the home
+ignored `.pi/worker-state/` for **each** concurrent Pi worker. Copilot workers use the authenticated `copilot` CLI profile instead; never copy tokens into worker prompts, manifests or logs. Create the home
 with private directory permissions and use a restrictive umask. Never reuse the
 normal AGY profile: the extension cleans conversation artifacts inside its home.
 Its documented authentication setup may copy an existing OAuth token into that
@@ -157,15 +156,40 @@ make help
   credentials rather than an inherited `DATABASE_URL`, publishes no ports, and
   keeps PostgreSQL data in ephemeral tmpfs storage. Exit and signal cleanup removes
   only that invocation's containers, network and uniquely tagged image. Backend
-  Python and its dependencies never run on the host.
+  Python and its dependencies never run on the host. Exercises backend test suites
+  covering authentication, graph reads, lesson-plan catalog/subgraphs, document
+  upload/storage, text and PDF extraction, multi-source retrieval, claim evidence
+  grounding, and agent job control plane/telemetry.
 - `db` (`make check-db`): Invokes `db/test.sh` inside `db/`, which runs PostgreSQL
   16 in an ephemeral container, applies Alembic migrations up/down/up, and runs
   database schema integrity tests inside Docker.
 - `compose` (`make check-compose`): Invokes `deploy/test-compose.sh`, which exercises
   full Docker Compose lifecycle, health check readiness, migrations, in-container
   API health verification, and data persistence across service restarts in strict
-  isolation.
+  isolation (confirming both PostgreSQL row and private document volume marker retention).
 - `all` (`make check`): Runs `frontend`, `api`, `db`, `compose`, and `orchestration`
   sequentially, stopping on the first failure.
+
+### Additional developer checks and fixtures
+
+- **Standalone native desktop HTTP client loopback test**:
+  ```bash
+  cargo test --locked --manifest-path frontend/src-tauri/Cargo.toml --test backend_http
+  ```
+  *Note:* Uses system OpenSSL on Linux (supports OpenSSL 3; see [frontend/README.md](../frontend/README.md) if your system defaults to OpenSSL 4).
+- **Native operation and IPC unit tests**:
+  ```bash
+  cargo test --locked --manifest-path frontend/src-tauri/Cargo.toml --lib
+  ```
+- **Isolated native smoke backend fixture helper**:
+  ```bash
+  deploy/with-native-smoke-backend.sh -- <command> [args...]
+  ```
+  Spawns an isolated, dynamic-port Compose backend on loopback, seeds synthetic test user and concept fixtures, verifies `/health`, executes the callback command with `SARASWATI_SMOKE_*` environment variables, and tears down all isolated resources cleanly on exit (see [deploy/README.md](../deploy/README.md)).
+- **OpenAPI schema export and drift verification**:
+  ```bash
+  ./backend/export-openapi.sh > /tmp/openapi-v1.json
+  npm run api:check --prefix frontend
+  ```
 
 *Note:* Learning workflows remain under development and are not implemented.
