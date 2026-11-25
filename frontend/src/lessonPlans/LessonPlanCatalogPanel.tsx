@@ -1,8 +1,11 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
 import type { LessonPlanApi, LessonPlanPage } from '../api/lessonPlans';
+import type { PlanningJobApi, PlanningJobStatus } from '../api/planningJobs';
 
 export interface LessonPlanCatalogPanelProps {
   readonly api: Pick<LessonPlanApi, 'listLessonPlans'> | null;
+  readonly planningApi: Pick<PlanningJobApi, 'createPlanningJob'> | null;
   readonly selectedPlanId: string | null;
   readonly onSelectPlan: (planId: string) => void;
 }
@@ -11,6 +14,11 @@ type LessonPlanPageState =
   | { readonly status: 'loading' }
   | { readonly status: 'unavailable' }
   | { readonly status: 'ready'; readonly page: LessonPlanPage };
+
+type PlanningJobState =
+  | { readonly status: 'pending' }
+  | { readonly status: 'success'; readonly jobStatus: PlanningJobStatus }
+  | { readonly status: 'error' };
 
 const STATE_LOADING: LessonPlanPageState = Object.freeze({ status: 'loading' });
 const STATE_UNAVAILABLE: LessonPlanPageState = Object.freeze({ status: 'unavailable' });
@@ -26,11 +34,18 @@ interface ResultSnapshot {
   readonly state: LessonPlanPageState;
 }
 
-function resolveStatusMessage(pageState: LessonPlanPageState): string {
+interface PlanningJobSnapshot {
+  readonly scope: symbol;
+  readonly state: PlanningJobState;
+}
+
+function resolveStatusMessage(pageState: LessonPlanPageState, cursor: string | null): string {
   switch (pageState.status) {
     case 'loading': return 'Loading lesson plans…';
     case 'unavailable': return 'Lesson plans unavailable.';
-    case 'ready': return pageState.page.items.length === 0 ? 'No lesson plans on this page.' : '';
+    case 'ready':
+      if (pageState.page.items.length > 0) return '';
+      return cursor === null ? 'No lesson plans yet.' : 'No lesson plans on this page.';
   }
 }
 
@@ -45,11 +60,21 @@ const SELECTED_BADGE_CLASS =
 
 export function LessonPlanCatalogPanel({
   api,
+  planningApi,
   selectedPlanId,
   onSelectPlan,
 }: LessonPlanCatalogPanelProps): JSX.Element {
   const headingId = useId();
-  const apiScope = useMemo(() => Symbol(), [api]);
+  const topicInputId = useId();
+  const topicErrorId = useId();
+  const apiScope = useMemo(() => Symbol(), [api, planningApi]);
+  const apiScopeRef = useRef(apiScope);
+  apiScopeRef.current = apiScope;
+  const activeCreationRef = useRef<{
+    readonly scope: symbol;
+    readonly generation: symbol;
+    readonly controller: AbortController;
+  } | null>(null);
   const [navState, setNavState] = useState<CursorSnapshot | null>(null);
 
   const currentCursor =
@@ -60,6 +85,9 @@ export function LessonPlanCatalogPanel({
   const generation = useMemo(() => Symbol(), [apiScope, currentCursor, currentRetryCount]);
 
   const [snapshot, setSnapshot] = useState<ResultSnapshot | null>(null);
+  const [topic, setTopic] = useState('');
+  const [topicError, setTopicError] = useState<string | null>(null);
+  const [planningJobSnapshot, setPlanningJobSnapshot] = useState<PlanningJobSnapshot | null>(null);
 
   useEffect(() => {
     if (api === null) return;
@@ -94,9 +122,15 @@ export function LessonPlanCatalogPanel({
     };
   }, [api, currentCursor, generation]);
 
+  useEffect(() => () => {
+    activeCreationRef.current?.controller.abort();
+    activeCreationRef.current = null;
+  }, [apiScope]);
+
   const pageState = snapshot?.generation === generation ? snapshot.state : STATE_LOADING;
-  const statusMessage = api === null ? 'Sign in to view lesson plans.' : resolveStatusMessage(pageState);
+  const statusMessage = api === null ? 'Sign in to view lesson plans.' : resolveStatusMessage(pageState, currentCursor);
   const isLoading = api !== null && pageState.status === 'loading';
+  const planningJobState = planningJobSnapshot?.scope === apiScope ? planningJobSnapshot.state : null;
 
   const firstDisabled = currentCursor === null;
   const nextCursor = pageState.status === 'ready' ? pageState.page.next_cursor : null;
@@ -118,6 +152,66 @@ export function LessonPlanCatalogPanel({
     setNavState({ scope: apiScope, cursor: currentCursor, retryCount: currentRetryCount + 1 });
   };
 
+  const handleTopicSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (
+      planningApi === null ||
+      planningJobState?.status === 'pending' ||
+      activeCreationRef.current?.scope === apiScope
+    ) return;
+
+    const normalizedTopic = topic.trim();
+    const topicLength = Array.from(normalizedTopic).length;
+    if (topicLength < 3) {
+      setTopicError('Enter a topic with at least 3 characters.');
+      return;
+    }
+    if (topicLength > 512) {
+      setTopicError('Topic must be 512 characters or fewer.');
+      return;
+    }
+
+    setTopicError(null);
+    activeCreationRef.current?.controller.abort();
+    const controller = new AbortController();
+    const requestGeneration = Symbol();
+    activeCreationRef.current = { scope: apiScope, generation: requestGeneration, controller };
+    setPlanningJobSnapshot({ scope: apiScope, state: { status: 'pending' } });
+
+    const isCurrentRequest = () =>
+      activeCreationRef.current?.generation === requestGeneration &&
+      apiScopeRef.current === apiScope;
+
+    void Promise.resolve()
+      .then(() => planningApi.createPlanningJob({ topic: normalizedTopic }, controller.signal))
+      .then((result) => {
+        if (isCurrentRequest()) {
+          activeCreationRef.current = null;
+          setPlanningJobSnapshot({
+            scope: apiScope,
+            state: { status: 'success', jobStatus: result.status },
+          });
+        }
+      })
+      .catch(() => {
+        if (isCurrentRequest() && !controller.signal.aborted) {
+          activeCreationRef.current = null;
+          setPlanningJobSnapshot({ scope: apiScope, state: { status: 'error' } });
+        }
+      });
+  };
+
+  const planningStatusMessage = planningApi === null
+    ? 'Lesson planning unavailable.'
+    : planningJobState?.status === 'pending'
+      ? 'Submitting planning job…'
+      : planningJobState?.status === 'success'
+        ? `Planning job status: ${planningJobState.jobStatus}.`
+        : planningJobState?.status === 'error'
+          ? 'Could not start lesson planning. Try again.'
+          : '';
+  const submitDisabled = planningApi === null || planningJobState?.status === 'pending';
+
   return (
     <section
       aria-labelledby={headingId}
@@ -129,6 +223,39 @@ export function LessonPlanCatalogPanel({
       >
         Lesson plans
       </h2>
+
+      <form onSubmit={handleTopicSubmit} noValidate className="flex flex-col gap-2">
+        <label htmlFor={topicInputId} className="text-xs font-bold">
+          Request a lesson plan topic
+        </label>
+        <input
+          id={topicInputId}
+          type="text"
+          value={topic}
+          maxLength={1024}
+          aria-disabled={planningApi === null}
+          aria-invalid={topicError !== null}
+          aria-describedby={topicError === null ? undefined : topicErrorId}
+          onChange={(event) => {
+            setTopic(event.currentTarget.value);
+            setTopicError(null);
+          }}
+          className="w-full bg-background border border-foreground/30 rounded px-2 py-1.5 text-xs focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent aria-disabled:opacity-50"
+        />
+        {topicError !== null && (
+          <span id={topicErrorId} className="text-xs text-foreground/70">{topicError}</span>
+        )}
+        <button
+          type="submit"
+          aria-disabled={submitDisabled}
+          className={`${BUTTON_CLASS} self-start`}
+        >
+          Start planning
+        </button>
+        <p aria-live="polite" aria-atomic="true" className="min-h-4 text-xs text-foreground/70">
+          {planningStatusMessage}
+        </p>
+      </form>
 
       <div
         role="status"

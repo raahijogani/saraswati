@@ -370,4 +370,78 @@ describe('App lesson plans catalog', () => {
     expect(newSessionItem).not.toHaveAttribute('aria-current');
     expect(screen.getByText('Startup: No lesson plan selected')).toBeInTheDocument();
   });
+
+  it('submits an explicit planning request through the selected origin and reports the job status', async () => {
+    const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+      if (url === `${remoteOrigin}/health`) return Response.json({ status: 'ok' });
+      if (url === `${remoteOrigin}/api/v1/auth/login`) return Response.json(session);
+      if (url === `${remoteOrigin}/api/v1/lesson-plans?limit=50`) {
+        return Response.json({ items: [], next_cursor: null });
+      }
+      if (url === `${remoteOrigin}/api/v1/planning-jobs` && init?.method === 'POST') {
+        return Response.json({ status: 'queued' }, { status: 201 });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+
+    render(<App />);
+    await adoptAndSignIn(remoteOrigin);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher.mock.calls.some(([url]) => String(url).includes('/planning-jobs'))).toBe(false);
+
+    await click('Open lesson plans');
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(fetcher.mock.calls[2][0]).toBe(`${remoteOrigin}/api/v1/lesson-plans?limit=50`);
+
+    change('Request a lesson plan topic', '  Differential equations  ');
+    await click('Start planning');
+    expect(fetcher).toHaveBeenCalledTimes(4);
+    const [createUrl, createInit] = fetcher.mock.calls[3];
+    expect(createUrl).toBe(`${remoteOrigin}/api/v1/planning-jobs`);
+    expect(createInit?.method).toBe('POST');
+    expect(JSON.parse(String(createInit?.body))).toEqual({ topic: 'Differential equations' });
+    expect(new Headers(createInit?.headers).get('authorization')).toBe(
+      `Bearer ${session.access_token}`,
+    );
+    expect(screen.getByText('Planning job status: queued.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /lesson plan graph/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Differential equations' })).not.toBeInTheDocument();
+  });
+
+  it('aborts an in-flight planning request on sign-out and discards a late response', async () => {
+    const deferredCreation = deferredResponse();
+    const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+      if (url === `${localOrigin}/health`) return Response.json({ status: 'ok' });
+      if (url === `${localOrigin}/api/v1/auth/login`) return Response.json(session);
+      if (url === `${localOrigin}/api/v1/lesson-plans?limit=50`) {
+        return Response.json({ items: [], next_cursor: null });
+      }
+      if (url === `${localOrigin}/api/v1/planning-jobs` && init?.method === 'POST') {
+        return deferredCreation.promise;
+      }
+      if (url === `${localOrigin}/api/v1/auth/logout`) return new Response(null, { status: 204 });
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+
+    render(<App />);
+    await adoptAndSignIn(localOrigin);
+    await click('Open lesson plans');
+    change('Request a lesson plan topic', 'Number theory');
+    await click('Start planning');
+    const createCall = fetcher.mock.calls.find(([url]) => url === `${localOrigin}/api/v1/planning-jobs`);
+    expect(createCall).toBeDefined();
+    const signal = createCall?.[1]?.signal as AbortSignal;
+    expect(signal.aborted).toBe(false);
+
+    openSettings();
+    await click('Sign out');
+    expect(signal.aborted).toBe(true);
+    await act(async () => {
+      deferredCreation.resolve(Response.json({ status: 'completed' }, { status: 201 }));
+    });
+    expect(screen.queryByText('Planning job status: completed.')).not.toBeInTheDocument();
+    expect(screen.getByText('No lesson plans yet. Request a topic below to begin.')).toBeInTheDocument();
+  });
 });

@@ -60,6 +60,8 @@ describe('createSignedInBackend', () => {
         return Response.json({ concept_id: VALID_UUID, dimensions: dim });
       if ((url === `${origin}/api/v1/lesson-plans` || url === `${origin}/api/v1/lesson-plans?limit=50`) && method === 'GET')
         return Response.json(VALID_LESSON_PLAN_PAGE);
+      if (url === `${origin}/api/v1/planning-jobs` && method === 'POST')
+        return Response.json({ status: 'queued' }, { status: 201 });
       if (url === `${origin}${SUBGRAPH_PATH}` && method === 'GET')
         return Response.json(VALID_LESSON_PLAN_SUBGRAPH);
       if (url === `${origin}/api/v1/auth/me` && method === 'GET')
@@ -107,7 +109,7 @@ describe('createSignedInBackend', () => {
     expect(new Headers(call[1]?.headers).get('authorization')).toBe(`Bearer ${VALID_TOKEN_A}`);
   });
 
-  it('traces all eight protected methods with exact URL, method, Authorization, and no body', async () => {
+  it('traces protected methods with exact URL, method, Authorization, and request body', async () => {
     const mockFetch = createMockFetch();
     const backend = createSignedInBackend(VALID_ORIGIN_A, createValidSession(), { fetch: mockFetch });
     const signal = new AbortController().signal;
@@ -119,6 +121,7 @@ describe('createSignedInBackend', () => {
       [() => backend.learnerApi.getQualitative(VALID_UUID), 'GET', `${VALID_ORIGIN_A}/api/v1/graph/concepts/${VALID_UUID}/learner`],
       [() => backend.lessonPlanApi.listLessonPlans({ limit: 50 }, signal), 'GET', `${VALID_ORIGIN_A}/api/v1/lesson-plans?limit=50`, VALID_LESSON_PLAN_PAGE],
       [() => backend.lessonPlanSubgraphApi.getSubgraph(PLAN_ID, SUBGRAPH_QUERY, signal), 'GET', `${VALID_ORIGIN_A}${SUBGRAPH_PATH}`, VALID_LESSON_PLAN_SUBGRAPH],
+      [() => backend.planningJobApi!.createPlanningJob({ topic: 'Calculus' }, signal), 'POST', `${VALID_ORIGIN_A}/api/v1/planning-jobs`, { status: 'queued' }],
       // Server logout does not clear the local token. The lifecycle caller does that separately.
       [() => backend.auth.logout(), 'POST', `${VALID_ORIGIN_A}/api/v1/auth/logout`],
       [() => backend.auth.me(), 'GET', `${VALID_ORIGIN_A}/api/v1/auth/me`],
@@ -136,7 +139,11 @@ describe('createSignedInBackend', () => {
       expect(url).toBe(expectedUrl);
       expect(init?.method).toBe(expectedMethod);
       expect(new Headers(init?.headers).get('authorization')).toBe(`Bearer ${VALID_TOKEN_A}`);
-      expect(init?.body).toBeUndefined();
+      if (expectedMethod === 'POST' && expectedUrl.endsWith('/planning-jobs')) {
+        expect(JSON.parse(String(init?.body))).toEqual({ topic: 'Calculus' });
+      } else {
+        expect(init?.body).toBeUndefined();
+      }
     }
   });
 
@@ -157,13 +164,18 @@ describe('createSignedInBackend', () => {
     handleA.clearAccess();
     await expectUnauthorized(handleA.auth.me());
     await expectUnauthorized(handleA.lessonPlanApi.listLessonPlans());
+    await expectUnauthorized(handleA.planningJobApi!.createPlanningJob({ topic: 'Calculus' }));
     await expectUnauthorized(handleA.lessonPlanSubgraphApi.getSubgraph(PLAN_ID));
     expect(mockFetchA).toHaveBeenCalledTimes(1);
     await handleB.auth.me();
     await handleB.lessonPlanApi.listLessonPlans();
+    await handleB.planningJobApi!.createPlanningJob({ topic: 'Calculus' });
     await handleB.lessonPlanSubgraphApi.getSubgraph(PLAN_ID, SUBGRAPH_QUERY);
-    expect(mockFetchB).toHaveBeenCalledTimes(4);
-    const [subgraphUrl, subgraphInit] = mockFetchB.mock.calls[3];
+    expect(mockFetchB).toHaveBeenCalledTimes(5);
+    const [jobUrl, jobInit] = mockFetchB.mock.calls[3];
+    expect(jobUrl).toBe(`${VALID_ORIGIN_B}/api/v1/planning-jobs`);
+    expect(new Headers(jobInit?.headers).get('authorization')).toBe(`Bearer ${VALID_TOKEN_B}`);
+    const [subgraphUrl, subgraphInit] = mockFetchB.mock.calls[4];
     expect(subgraphUrl).toBe(`${VALID_ORIGIN_B}${SUBGRAPH_PATH}`);
     expect(new Headers(subgraphInit?.headers).get('authorization')).toBe(`Bearer ${VALID_TOKEN_B}`);
   });
@@ -197,6 +209,7 @@ describe('createSignedInBackend', () => {
     await expectUnauthorized(backend.lessonPlanSubgraphApi.getSubgraph(PLAN_ID));
     await expectUnauthorized(backend.conceptApi.listConcepts());
     await expectUnauthorized(backend.lessonPlanApi.listLessonPlans());
+    await expectUnauthorized(backend.planningJobApi!.createPlanningJob({ topic: 'Calculus' }));
     expect(mockFetch).not.toHaveBeenCalled();
   });
 });

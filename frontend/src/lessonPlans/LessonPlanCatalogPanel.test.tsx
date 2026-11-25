@@ -2,9 +2,11 @@ import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { LessonPlanApi, LessonPlanPage } from '../api/lessonPlans';
+import type { PlanningJobApi, PlanningJobCreationResult } from '../api/planningJobs';
 import { LessonPlanCatalogPanel } from './LessonPlanCatalogPanel';
 
 type List = LessonPlanApi['listLessonPlans'];
+type Create = PlanningJobApi['createPlanningJob'];
 const cursor = 'v1.AAAAAAAAAAAAAAAAAAAAAQ';
 const target = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 const calculus = { id: '11111111-1111-1111-1111-111111111111', title: 'Calculus', target_concept_id: target };
@@ -20,18 +22,39 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
+function deferredCreation() {
+  let resolve!: (result: PlanningJobCreationResult) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<PlanningJobCreationResult>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+
 const button = (name: string) => screen.getByRole('button', { name });
 const status = () => screen.getByRole('status');
 const settle = () => act(async () => {});
 const queryHistory = (list: ReturnType<typeof vi.fn<List>>) => list.mock.calls.map(([query]) => query);
 
-function setup(list: List | null, selectedPlanId: string | null = null) {
+function setup(
+  list: List | null,
+  selectedPlanId: string | null = null,
+  createPlanningJob: Create = vi.fn<Create>().mockResolvedValue({ status: 'queued' }),
+) {
   const onSelectPlan = vi.fn<(id: string) => void>();
   const api = list ? { listLessonPlans: list } : null;
-  const view = (currentApi = api, selected = selectedPlanId) => (
-    <LessonPlanCatalogPanel api={currentApi} selectedPlanId={selected} onSelectPlan={onSelectPlan} />
+  const planningApi = { createPlanningJob };
+  const view = (
+    currentApi = api,
+    selected = selectedPlanId,
+    currentPlanningApi: Pick<PlanningJobApi, 'createPlanningJob'> | null = planningApi,
+  ) => (
+    <LessonPlanCatalogPanel
+      api={currentApi}
+      planningApi={currentPlanningApi}
+      selectedPlanId={selected}
+      onSelectPlan={onSelectPlan}
+    />
   );
-  return { ...render(view()), api, view, onSelectPlan };
+  return { ...render(view()), api, planningApi, view, onSelectPlan };
 }
 
 describe('LessonPlanCatalogPanel', () => {
@@ -110,7 +133,7 @@ describe('LessonPlanCatalogPanel', () => {
   it('reports an empty page without rendering an empty list', async () => {
     setup(vi.fn<List>().mockResolvedValue({ items: [], next_cursor: null }));
     await settle();
-    expect(status()).toHaveTextContent(/^No lesson plans on this page\.$/);
+    expect(status()).toHaveTextContent(/^No lesson plans yet\.$/);
     expect(screen.queryByRole('list')).not.toBeInTheDocument();
     expect(button('Next page')).toHaveAttribute('aria-disabled', 'true');
   });
@@ -182,13 +205,96 @@ describe('LessonPlanCatalogPanel', () => {
     expect(onSelectPlan).not.toHaveBeenCalled();
   });
 
+  it('creates a planning job only on valid explicit submit and reports its actual status', async () => {
+    const pending = deferredCreation();
+    const createPlanningJob = vi.fn<Create>().mockReturnValue(pending.promise);
+    const list = vi.fn<List>().mockResolvedValue({ items: [], next_cursor: null });
+    setup(list, null, createPlanningJob);
+    await settle();
+    expect(createPlanningJob).not.toHaveBeenCalled();
+
+    const input = screen.getByRole('textbox', { name: 'Request a lesson plan topic' });
+    const submit = button('Start planning');
+    fireEvent.change(input, { target: { value: '  Linear algebra  ' } });
+    submit.focus();
+    fireEvent.click(submit);
+    await settle();
+    expect(createPlanningJob).toHaveBeenCalledTimes(1);
+    expect(createPlanningJob.mock.calls[0][0]).toEqual({ topic: 'Linear algebra' });
+    expect(createPlanningJob.mock.calls[0][1]).toBeInstanceOf(AbortSignal);
+    expect(submit).toHaveFocus();
+    expect(submit).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText('Submitting planning job…')).toBeVisible();
+    expect(list).toHaveBeenCalledTimes(1);
+
+    await act(async () => pending.resolve({ status: 'queued' }));
+    expect(screen.getByText('Planning job status: queued.')).toBeVisible();
+    expect(screen.queryByRole('list')).not.toBeInTheDocument();
+  });
+
+  it('validates trimmed topic length and reports safe errors and unavailable state', async () => {
+    const createPlanningJob = vi.fn<Create>().mockRejectedValue(privateError);
+    setup(vi.fn<List>().mockResolvedValue({ items: [], next_cursor: null }), null, createPlanningJob);
+    const input = screen.getByRole('textbox', { name: 'Request a lesson plan topic' });
+    fireEvent.change(input, { target: { value: '  x  ' } });
+    fireEvent.click(button('Start planning'));
+    expect(screen.getByText('Enter a topic with at least 3 characters.')).toBeVisible();
+    expect(createPlanningJob).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: 'Statistics' } });
+    fireEvent.click(button('Start planning'));
+    await settle();
+    expect(screen.getByText('Could not start lesson planning. Try again.')).toBeVisible();
+    expect(screen.queryByText(privateError.message)).not.toBeInTheDocument();
+
+    const unavailable = render(
+      <LessonPlanCatalogPanel
+        api={null}
+        planningApi={null}
+        selectedPlanId={null}
+        onSelectPlan={vi.fn()}
+      />,
+    );
+    expect(unavailable.getByText('Lesson planning unavailable.')).toBeVisible();
+    expect(unavailable.container.querySelector('button[type="submit"]')).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    unavailable.unmount();
+  });
+
+  it('aborts and discards a stale creation response when the signed-in adapter changes', async () => {
+    const obsolete = deferredCreation();
+    const createA = vi.fn<Create>().mockReturnValue(obsolete.promise);
+    const createB = vi.fn<Create>().mockResolvedValue({ status: 'running' });
+    const { api, view, rerender } = setup(
+      vi.fn<List>().mockResolvedValue({ items: [], next_cursor: null }),
+      null,
+      createA,
+    );
+    await settle();
+    const input = screen.getByRole('textbox', { name: 'Request a lesson plan topic' });
+    fireEvent.change(input, { target: { value: 'Topology' } });
+    fireEvent.click(button('Start planning'));
+    await settle();
+    const signal = createA.mock.calls[0][1];
+    expect(signal?.aborted).toBe(false);
+
+    rerender(view(api, null, { createPlanningJob: createB }));
+    expect(signal?.aborted).toBe(true);
+    await act(async () => obsolete.resolve({ status: 'completed' }));
+    expect(screen.queryByText('Planning job status: completed.')).not.toBeInTheDocument();
+    expect(screen.queryByText('Lesson planning unavailable.')).not.toBeInTheDocument();
+    expect(createB).not.toHaveBeenCalled();
+  });
+
   it('ignores a StrictMode replayed synchronous failure and aborts on unmount', async () => {
     const pending = deferred();
     const list = vi.fn<List>().mockImplementationOnce(() => { throw privateError; })
       .mockReturnValueOnce(pending.promise);
     const { unmount } = render(
       <StrictMode>
-        <LessonPlanCatalogPanel api={{ listLessonPlans: list }} selectedPlanId={null} onSelectPlan={vi.fn()} />
+        <LessonPlanCatalogPanel api={{ listLessonPlans: list }} planningApi={null} selectedPlanId={null} onSelectPlan={vi.fn()} />
       </StrictMode>,
     );
     await settle();

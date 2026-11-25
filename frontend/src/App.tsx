@@ -224,6 +224,7 @@ export default function App(): JSX.Element {
           {isCatalogOpen && (
             <LessonPlanCatalogPanel
               api={signedInBackend.lessonPlanApi}
+              planningApi={signedInBackend.planningJobApi ?? null}
               selectedPlanId={selectedPlanId}
               onSelectPlan={handleSelectPlan}
             />

@@ -5,6 +5,7 @@ import { createGraphApi, type GraphApi } from './graph';
 import { createGraphNeighborhoodApi, type GraphNeighborhoodApi } from './graphNeighborhood';
 import { createLearnerApi, type LearnerApi } from './learner';
 import { createLessonPlanApi, type LessonPlanApi } from './lessonPlans';
+import { createPlanningJobApi, type PlanningJobApi } from './planningJobs';
 import { createLessonPlanSubgraphApi, type LessonPlanSubgraphApi } from './lessonPlanSubgraph';
 
 export interface SignedInBackendOptions {
@@ -19,6 +20,7 @@ export interface SignedInBackend {
   readonly neighborhoodApi: GraphNeighborhoodApi;
   readonly learnerApi: LearnerApi;
   readonly lessonPlanApi: LessonPlanApi;
+  readonly planningJobApi?: PlanningJobApi;
   readonly lessonPlanSubgraphApi: LessonPlanSubgraphApi;
   readonly auth: Readonly<Pick<AuthApi, 'me' | 'logout'>>;
   clearAccess(): void;
@@ -67,6 +69,7 @@ export function createSignedInBackend(
     neighborhoodApi: createGraphNeighborhoodApi(transport),
     learnerApi: createLearnerApi(transport),
     lessonPlanApi: createLessonPlanApi(transport),
+    planningJobApi: createPlanningJobApi(transport),
     lessonPlanSubgraphApi: createLessonPlanSubgraphApi(transport),
     auth: Object.freeze({ me: authApi.me, logout: authApi.logout }),
     clearAccess: tokenHolder.clearAccess,
