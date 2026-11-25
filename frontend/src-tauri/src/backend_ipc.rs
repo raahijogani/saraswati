@@ -1044,6 +1044,120 @@ mod tests {
     }
 
     #[test]
+    fn test_configured_canonical_https_origins_accepted_at_ipc() {
+        for origin in [
+            "https://example.test",
+            "https://127.0.0.1:8443",
+            "https://localhost:8443",
+            "https://tailnet-host.ts.net:8443",
+            "https://backend.namespace.svc.cluster.local",
+        ] {
+            let val = serde_json::json!({
+                "origin": origin,
+                "operation": { "kind": "health" },
+                "auth": { "kind": "none" }
+            });
+            assert!(validate_value_bounds(&val).is_ok());
+            assert!(BackendIpcRequestDto::deserialize(&val).is_ok());
+            assert_eq!(BackendOrigin::parse(origin).unwrap().as_str(), origin);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_remote_http_and_non_canonical_https_rejected_before_network() {
+        let client = BackendHttpClient::new().unwrap();
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+
+        let invalid_origins = [
+            "http://example.test",
+            "http://192.168.1.1:8000",
+            "http://remote.tailnet.ts.net:8000",
+            "http://127.0.0.2:8000",
+            "http://localhost.example.test",
+            "https://example.test/",
+            "https://example.test:443",
+            "https://EXAMPLE.test",
+            "https://user:secret@example.test",
+            "https://example.test?query=1",
+            "https://example.test#section",
+            "ftp://example.test",
+        ];
+
+        for origin in invalid_origins {
+            let body = tauri::ipc::InvokeBody::Json(serde_json::json!({
+                "origin": origin,
+                "operation": { "kind": "health" },
+                "auth": { "kind": "none" }
+            }));
+            assert_eq!(
+                handle_backend_request(&body, &client).await,
+                Err(BackendIpcError::invalid_request()),
+                "origin should have been rejected before network: {origin}"
+            );
+        }
+
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
+
+    #[tokio::test]
+    async fn test_typed_requests_adopt_exact_canonical_https_origin() {
+        use std::time::Duration;
+        use tokio::io::AsyncReadExt;
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let origin = format!("https://127.0.0.1:{port}");
+
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let n = stream.read(&mut buf).await.unwrap();
+            // Client must have initiated an exact TLS handshake
+            assert!(n >= 5, "expected TLS ClientHello bytes, got {n}");
+            assert_eq!(buf[0], 0x16, "expected TLS Handshake record (0x16)");
+            assert_eq!(
+                buf[1], 0x03,
+                "expected TLS record layer version major (0x03)"
+            );
+            assert_eq!(
+                buf[5], 0x01,
+                "expected TLS ClientHello handshake type (0x01)"
+            );
+            // Drop stream without completing handshake to simulate TLS network abort
+            drop(stream);
+        });
+
+        let client = BackendHttpClient::new().unwrap();
+        let body = tauri::ipc::InvokeBody::Json(serde_json::json!({
+            "origin": origin,
+            "operation": { "kind": "health" },
+            "auth": { "kind": "none" }
+        }));
+
+        let (ipc_result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            let res = handle_backend_request(&body, &client).await;
+            let () = server.await.unwrap();
+            (res, ())
+        })
+        .await
+        .expect("https probe completed");
+
+        // Fails closed as sanitized network error without leaking TLS or URL internals
+        assert_eq!(ipc_result, Err(BackendIpcError::network()));
+        let serialized = serde_json::to_value(&ipc_result.unwrap_err()).unwrap();
+        assert_eq!(
+            serialized,
+            serde_json::json!({ "code": "network", "status": null, "retry_after_seconds": null })
+        );
+    }
+
+    #[test]
     fn test_failure_metadata_exact_format() {
         let cases = vec![
             (

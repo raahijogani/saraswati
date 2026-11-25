@@ -80,8 +80,52 @@ impl BackendHttpClient {
     }
 
     #[cfg(test)]
+    #[allow(dead_code)]
     pub(crate) fn with_timeout_for_test(timeout: Duration) -> Result<Self, BackendHttpError> {
         Self::build_client(timeout)
+    }
+
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub(crate) fn with_root_certificate_for_test(
+        cert: reqwest::Certificate,
+    ) -> Result<Self, BackendHttpError> {
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .retry(reqwest::retry::never())
+            .timeout(DEFAULT_TIMEOUT)
+            .no_gzip()
+            .no_brotli()
+            .no_zstd()
+            .no_deflate()
+            .add_root_certificate(cert)
+            .build()
+            .map_err(|_| BackendHttpError::ClientUnavailable)?;
+
+        Ok(Self { client })
+    }
+
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub(crate) fn with_timeout_and_root_cert_for_test(
+        timeout: Duration,
+        cert: reqwest::Certificate,
+    ) -> Result<Self, BackendHttpError> {
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .retry(reqwest::retry::never())
+            .timeout(timeout)
+            .no_gzip()
+            .no_brotli()
+            .no_zstd()
+            .no_deflate()
+            .add_root_certificate(cert)
+            .build()
+            .map_err(|_| BackendHttpError::ClientUnavailable)?;
+
+        Ok(Self { client })
     }
 
     fn build_client(timeout: Duration) -> Result<Self, BackendHttpError> {
