@@ -53,7 +53,10 @@ function submit() {
   fireEvent.click(button('Sign in'));
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 it('mounts collapsed with an editable suggestion, not an active backend or a request', () => {
   const fetcher = mount(local);
@@ -147,4 +150,164 @@ it('reports an unconfirmed sign-out and clears the notice after a new sign-in', 
   expect(notice()).toBe(live);
   expect(live).toBeEmptyDOMElement();
   expect(screen.getByText(credentials.username, { selector: 'dd' })).toBeInTheDocument();
+});
+
+it('exposes keyboard focus styling on Backend settings and surfaces configuration, pending/cancel, unreachable, and canonical remote states', async () => {
+  const pendingHealth = deferredResponse();
+  const signals: Array<AbortSignal | null | undefined> = [];
+  let healthMode: 'pending' | 'unreachable' | 'live' = 'pending';
+
+  const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+    signals.push(init?.signal);
+    if (url === `${remote}/health`) {
+      if (healthMode === 'pending') return pendingHealth.promise;
+      if (healthMode === 'unreachable') return Response.json({ detail: 'down' }, { status: 503 });
+      return Response.json({ status: 'ok' });
+    }
+    throw new Error('Unexpected request');
+  });
+  vi.stubGlobal('fetch', fetcher);
+  render(<App />);
+
+  const settingsSummary = summary();
+  expect(settingsSummary.className).toContain('focus:ring-accent');
+
+  fireEvent.click(settingsSummary);
+  expect(screen.getByRole('status', { name: 'Sign in' })).toHaveTextContent('Connect to a backend to sign in.');
+
+  // Non-loopback HTTP fails configuration validation without network I/O
+  change('Backend origin', 'http://remote.example');
+  await click('Check connection');
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(screen.getByText('Enter a valid backend origin.')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Use this backend' })).not.toBeInTheDocument();
+
+  // Pending check shows Cancel, aborts signal on Cancel, and ignores late resolution
+  change('Backend origin', `${remote}/`);
+  fireEvent.click(button('Check connection'));
+  expect(screen.getByText('Checking backend connection…')).toBeInTheDocument();
+  expect(signals[0]?.aborted).toBe(false);
+  fireEvent.click(button('Cancel'));
+  expect(signals[0]?.aborted).toBe(true);
+  expect(screen.getByText('Connection check canceled.')).toBeInTheDocument();
+  await act(async () => { pendingHealth.resolve(Response.json({ status: 'ok' })); });
+  expect(screen.getByText('Connection check canceled.')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Use this backend' })).not.toBeInTheDocument();
+
+  // Unreachable backend
+  healthMode = 'unreachable';
+  await click('Check connection');
+  expect(screen.getByText('Backend did not respond.')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Use this backend' })).not.toBeInTheDocument();
+
+  // Live remote origin with trailing slash canonicalizes on adoption
+  healthMode = 'live';
+  await click('Check connection');
+  expect(screen.getByText('Backend responded.')).toBeInTheDocument();
+  await click('Use this backend');
+  expect(screen.getByText(remote, { selector: 'dd' })).toBeInTheDocument();
+});
+
+it('rejects unavailable/expired login sessions, enforces expiration on sign-out, and never persists tokens', async () => {
+  const baseNow = 1_700_000_000_000;
+  const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(baseNow);
+  const expiredSession: AuthSession = {
+    ...session,
+    expires_at: new Date(baseNow - 1000).toISOString(),
+  };
+  const shortSession: AuthSession = {
+    ...session,
+    expires_at: new Date(baseNow + 60_000).toISOString(),
+  };
+
+  let loginStep = 0;
+  const fetcher = vi.fn<typeof fetch>(async (url) => {
+    if (url === `${remote}/health`) return Response.json({ status: 'ok' });
+    if (url === `${remote}/api/v1/auth/login`) {
+      loginStep += 1;
+      if (loginStep === 1) return Response.json({ detail: 'unavailable' }, { status: 503 });
+      if (loginStep === 2) return Response.json(expiredSession);
+      return Response.json(shortSession);
+    }
+    throw new Error('Unexpected request');
+  });
+  vi.stubGlobal('fetch', fetcher);
+
+  const { container } = render(<App />);
+  await adopt(remote);
+
+  // 1. Unavailable backend during sign-in
+  await act(async () => { submit(); });
+  expect(screen.getByRole('status', { name: 'Sign in' })).toHaveTextContent('Could not sign in. Try again.');
+  expect(screen.getByLabelText('Username')).toHaveValue(credentials.username);
+  expect(screen.getByLabelText('Password')).toHaveValue('');
+  expect(screen.queryByText('Signed in as')).not.toBeInTheDocument();
+
+  // 2. Expired session returned by backend login is rejected
+  change('Password', credentials.password);
+  await act(async () => { fireEvent.click(button('Sign in')); });
+  expect(screen.getByRole('status', { name: 'Sign in' })).toHaveTextContent('Could not sign in. Try again.');
+  expect(screen.queryByText('Signed in as')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /concept graph/i })).not.toBeInTheDocument();
+  expect(screen.getByText(remote, { selector: 'dd' })).toBeInTheDocument();
+
+  // 3. Valid session signs in with strictly in-memory storage
+  const storageSetSpy = vi.spyOn(Storage.prototype, 'setItem');
+  change('Password', credentials.password);
+  await act(async () => { fireEvent.click(button('Sign in')); });
+  expect(screen.getByText(credentials.username, { selector: 'dd' })).toBeInTheDocument();
+  expect(storageSetSpy).not.toHaveBeenCalled();
+  expect(window.sessionStorage.length).toBe(0);
+  expect(document.cookie).toBe('');
+  expect(container.innerHTML).not.toContain(shortSession.access_token);
+  expect(container.innerHTML).not.toContain(credentials.password);
+
+  // 4. Session expires in memory -> sign-out does not send expired token and reports local unconfirmed sign-out
+  const callsBeforeLogout = fetcher.mock.calls.length;
+  nowSpy.mockReturnValue(baseNow + 60_000);
+  await click('Sign out');
+  expect(fetcher).toHaveBeenCalledTimes(callsBeforeLogout);
+  expect(notice()).toHaveTextContent('Signed out locally. Server sign-out could not be confirmed.');
+  expect(screen.queryByText('Signed in as')).not.toBeInTheDocument();
+  expect(button('Sign in')).toBeInTheDocument();
+});
+
+it('aborts a pending login and ignores late settlement across A -> B -> A backend switches', async () => {
+  const pendingLogin = deferredResponse();
+  let loginSignal: AbortSignal | null | undefined;
+
+  const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+    if (url === `${local}/health` || url === `${remote}/health`) {
+      return Response.json({ status: 'ok' });
+    }
+    if (url === `${local}/api/v1/auth/login`) {
+      loginSignal = init?.signal;
+      return pendingLogin.promise;
+    }
+    throw new Error('Unexpected request');
+  });
+  vi.stubGlobal('fetch', fetcher);
+
+  render(<App />);
+  await adopt(local);
+  submit();
+  expect(loginSignal?.aborted).toBe(false);
+
+  // Switch A -> B -> A while login is in flight
+  change('Backend origin', remote);
+  await click('Check connection');
+  await click('Use this backend');
+  expect(loginSignal?.aborted).toBe(true);
+  expect(screen.getByText(remote, { selector: 'dd' })).toBeInTheDocument();
+
+  change('Backend origin', local);
+  await click('Check connection');
+  await click('Use this backend');
+  expect(screen.getByText(local, { selector: 'dd' })).toBeInTheDocument();
+
+  // Late resolution from retired A scope must not sign in
+  await act(async () => { pendingLogin.resolve(Response.json(session)); });
+  expect(screen.queryByText('Signed in as')).not.toBeInTheDocument();
+  expect(notice()).toBeEmptyDOMElement();
+  expect(button('Sign in')).toBeInTheDocument();
 });

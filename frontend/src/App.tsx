@@ -145,7 +145,7 @@ export default function App(): JSX.Element {
           </button>
 
           <details className="backend-settings">
-            <summary className="cursor-pointer select-none rounded border border-foreground/20 bg-background px-2 py-0.5 text-[11px] text-foreground/80 hover:text-accent hover:border-accent font-serif">
+            <summary className="cursor-pointer select-none rounded border border-foreground/20 bg-background px-2 py-0.5 text-[11px] text-foreground/80 hover:text-accent hover:border-accent focus:outline-none focus:ring-1 focus:ring-accent font-serif">
               Backend settings
             </summary>
             <div className="backend-settings-panel absolute right-4 top-full z-30 mt-1.5 max-h-[calc(100dvh-6rem)] w-80 max-w-[calc(100vw-2rem)] overflow-y-auto rounded border border-foreground/20 bg-background font-serif shadow-lg">
