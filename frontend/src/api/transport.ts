@@ -85,6 +85,7 @@ export interface CreateApiTransportOptions {
 export interface ApiRequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
+  contentType?: string;
   auth?: 'required' | 'none';
   signal?: AbortSignal;
 }
@@ -97,6 +98,7 @@ const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
 const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag)!.get!;
 const typedArrayByteLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'byteLength')!.get!;
 const JSON_MEDIA_TYPE = /^[!#$%&'*+.^_`|~0-9a-z-]+\/[!#$%&'*+.^_`|~0-9a-z-]+\+json$/;
+const REQUEST_MEDIA_TYPE = /^[!#$%&'*+.^_`|~0-9a-z-]+\/[!#$%&'*+.^_`|~0-9a-z-]+(?:\s*;\s*[!#$%&'*+.^_`|~0-9a-z-]+=(?:[!#$%&'*+.^_`|~0-9a-z-]+|"[^"\r\n\\]*"))*$/i;
 
 function isUint8Array(val: unknown): val is Uint8Array {
   return ArrayBuffer.isView(val) && typedArrayTag.call(val) === 'Uint8Array';
@@ -282,6 +284,7 @@ export function createApiTransport(options: CreateApiTransportOptions): ApiTrans
       let auth: 'required' | 'none';
       let callerSignal: AbortSignal | undefined;
       let bodyOption: unknown = undefined;
+      let contentTypeOption: string | undefined = undefined;
 
       try {
         if (requestOptions !== undefined) {
@@ -306,6 +309,23 @@ export function createApiTransport(options: CreateApiTransportOptions): ApiTrans
             throw new ApiTransportError('configuration');
           }
 
+          const suppliedContentType = requestOptions.contentType;
+          if (suppliedContentType !== undefined) {
+            if (
+              method === 'GET' ||
+              bodyOption === undefined ||
+              typeof suppliedContentType !== 'string' ||
+              suppliedContentType.length === 0 ||
+              suppliedContentType.length > 128 ||
+              !REQUEST_MEDIA_TYPE.test(suppliedContentType) ||
+              !isUint8Array(bodyOption) ||
+              typedArrayByteLength.call(bodyOption) > MAX_RESPONSE_BYTES
+            ) {
+              throw new ApiTransportError('configuration');
+            }
+            contentTypeOption = suppliedContentType;
+          }
+
           callerSignal = requestOptions.signal;
           if (callerSignal !== undefined && (
             callerSignal === null || typeof callerSignal !== 'object' ||
@@ -323,14 +343,28 @@ export function createApiTransport(options: CreateApiTransportOptions): ApiTrans
       }
       if (isCallerAborted(callerSignal)) throw new ApiTransportError('aborted');
 
-      let serializedBody: string | undefined;
+      let requestBody: BodyInit | undefined;
+      let requestContentType: string | undefined;
       if (bodyOption !== undefined) {
-        try {
-          serializedBody = JSON.stringify(bodyOption);
-          if (serializedBody === undefined) throw new ApiTransportError('protocol');
-        } catch {
-          if (isCallerAborted(callerSignal)) throw new ApiTransportError('aborted');
-          throw new ApiTransportError('protocol');
+        if (contentTypeOption !== undefined) {
+          try {
+            if (!isUint8Array(bodyOption)) throw new ApiTransportError('configuration');
+            requestBody = new Uint8Array(bodyOption);
+            requestContentType = contentTypeOption;
+          } catch {
+            if (isCallerAborted(callerSignal)) throw new ApiTransportError('aborted');
+            throw new ApiTransportError('configuration');
+          }
+        } else {
+          try {
+            const serializedBody = JSON.stringify(bodyOption);
+            if (serializedBody === undefined) throw new ApiTransportError('protocol');
+            requestBody = serializedBody;
+            requestContentType = 'application/json';
+          } catch {
+            if (isCallerAborted(callerSignal)) throw new ApiTransportError('aborted');
+            throw new ApiTransportError('protocol');
+          }
         }
       }
       if (isCallerAborted(callerSignal)) throw new ApiTransportError('aborted');
@@ -407,14 +441,14 @@ export function createApiTransport(options: CreateApiTransportOptions): ApiTrans
         if (auth === 'required' && token) {
           headers['Authorization'] = `Bearer ${token}`;
         }
-        if (serializedBody !== undefined) {
-          headers['Content-Type'] = 'application/json';
+        if (requestBody !== undefined && requestContentType !== undefined) {
+          headers['Content-Type'] = requestContentType;
         }
 
         const fetchOptions: RequestInit = {
           method,
           headers,
-          body: serializedBody,
+          body: requestBody,
           credentials: 'omit',
           cache: 'no-store',
           redirect: 'error',

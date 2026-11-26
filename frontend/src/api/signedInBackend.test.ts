@@ -26,6 +26,15 @@ describe('createSignedInBackend', () => {
     edges: [],
     truncated: false,
   };
+  const VALID_DOCUMENT_METADATA = {
+    id: VALID_UUID,
+    display_name: 'notes.txt',
+    media_type: 'text/plain',
+    byte_size: 4,
+    sha256_digest: 'a'.repeat(64),
+    created_at: '2026-11-26T16:00:00Z',
+    updated_at: '2026-11-26T16:00:00Z',
+  };
 
   let nowSpy: ReturnType<typeof vi.spyOn>;
 
@@ -64,6 +73,8 @@ describe('createSignedInBackend', () => {
         return Response.json({ status: 'queued' }, { status: 201 });
       if (url === `${origin}${SUBGRAPH_PATH}` && method === 'GET')
         return Response.json(VALID_LESSON_PLAN_SUBGRAPH);
+      if (url === `${origin}/api/v1/documents?display_name=notes.txt` && method === 'POST')
+        return Response.json(VALID_DOCUMENT_METADATA, { status: 201 });
       if (url === `${origin}/api/v1/auth/me` && method === 'GET')
         return Response.json({ user_id: VALID_UUID, username: VALID_USERNAME });
       if (url === `${origin}/api/v1/auth/logout` && method === 'POST') return new Response(null, { status: 204 });
@@ -122,6 +133,7 @@ describe('createSignedInBackend', () => {
       [() => backend.lessonPlanApi.listLessonPlans({ limit: 50 }, signal), 'GET', `${VALID_ORIGIN_A}/api/v1/lesson-plans?limit=50`, VALID_LESSON_PLAN_PAGE],
       [() => backend.lessonPlanSubgraphApi.getSubgraph(PLAN_ID, SUBGRAPH_QUERY, signal), 'GET', `${VALID_ORIGIN_A}${SUBGRAPH_PATH}`, VALID_LESSON_PLAN_SUBGRAPH],
       [() => backend.planningJobApi!.createPlanningJob({ topic: 'Calculus' }, signal), 'POST', `${VALID_ORIGIN_A}/api/v1/planning-jobs`, { status: 'queued' }],
+      [() => backend.documentApi!.uploadDocument({ displayName: 'notes.txt', mediaType: 'text/plain', bytes: new Uint8Array([1, 2, 3, 4]) }, signal), 'POST', `${VALID_ORIGIN_A}/api/v1/documents?display_name=notes.txt`, VALID_DOCUMENT_METADATA],
       // Server logout does not clear the local token. The lifecycle caller does that separately.
       [() => backend.auth.logout(), 'POST', `${VALID_ORIGIN_A}/api/v1/auth/logout`],
       [() => backend.auth.me(), 'GET', `${VALID_ORIGIN_A}/api/v1/auth/me`],
@@ -141,6 +153,9 @@ describe('createSignedInBackend', () => {
       expect(new Headers(init?.headers).get('authorization')).toBe(`Bearer ${VALID_TOKEN_A}`);
       if (expectedMethod === 'POST' && expectedUrl.endsWith('/planning-jobs')) {
         expect(JSON.parse(String(init?.body))).toEqual({ topic: 'Calculus' });
+      } else if (expectedMethod === 'POST' && expectedUrl.includes('/documents?')) {
+        expect(new Headers(init?.headers).get('content-type')).toBe('text/plain');
+        expect(Array.from(init?.body as Uint8Array)).toEqual([1, 2, 3, 4]);
       } else {
         expect(init?.body).toBeUndefined();
       }

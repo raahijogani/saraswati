@@ -1232,4 +1232,59 @@ describe('ApiTransport', () => {
       expect(calledUrl).toBe(`${expectedOrigin}${publicPath}`);
     });
   });
+
+  describe('Binary Request Bodies with Explicit Content-Type', () => {
+    it('sends an isolated Uint8Array copy with explicit Content-Type and preserves auth headers', async () => {
+      const fakeFetch = vi.fn((_input: URL | RequestInfo, _init?: RequestInit) =>
+        Promise.resolve(createJsonResponse({ id: 'doc-1' }))
+      );
+      const transport = createApiTransport({
+        baseUrl: 'http://localhost:8000',
+        fetch: fakeFetch,
+        getAccessToken: async () => VALID_TOKEN,
+      });
+
+      const payload = new Uint8Array([1, 2, 3, 4]);
+      const res = await transport.request('/api/v1/documents?display_name=notes.txt', {
+        method: 'POST',
+        auth: 'required',
+        contentType: 'text/plain',
+        body: payload,
+      });
+      payload[0] = 99;
+
+      expect(res).toEqual({ id: 'doc-1' });
+      expect(fakeFetch).toHaveBeenCalledOnce();
+      const init = fakeFetch.mock.calls[0][1] as RequestInit;
+      expect((init.headers as Record<string, string>)['Content-Type']).toBe('text/plain');
+      expect((init.headers as Record<string, string>)['Authorization']).toBe(`Bearer ${VALID_TOKEN}`);
+      expect(init.body).toBeInstanceOf(Uint8Array);
+      expect(Array.from(init.body as Uint8Array)).toEqual([1, 2, 3, 4]);
+    });
+
+    it('rejects invalid contentType, non-Uint8Array body, GET with contentType, and oversized binary body before fetch', async () => {
+      const fakeFetch = vi.fn();
+      const transport = createApiTransport({
+        baseUrl: 'http://localhost:8000',
+        fetch: fakeFetch,
+        getAccessToken: async () => VALID_TOKEN,
+      });
+
+      const invalidCases = [
+        { method: 'GET' as const, contentType: 'text/plain', body: new Uint8Array([1]) },
+        { method: 'POST' as const, contentType: 'text/plain', body: undefined },
+        { method: 'POST' as const, contentType: 'text/plain', body: { text: 'not bytes' } },
+        { method: 'POST' as const, contentType: 'text/plain\r\nX-Injected: 1', body: new Uint8Array([1]) },
+        { method: 'POST' as const, contentType: '', body: new Uint8Array([1]) },
+        { method: 'POST' as const, contentType: 'application/pdf', body: new Uint8Array(1048577) },
+      ];
+
+      for (const options of invalidCases) {
+        await expect(transport.request('/api/v1/documents', options)).rejects.toMatchObject({
+          code: 'configuration',
+        });
+      }
+      expect(fakeFetch).not.toHaveBeenCalled();
+    });
+  });
 });

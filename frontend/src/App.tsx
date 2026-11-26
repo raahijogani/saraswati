@@ -1,4 +1,5 @@
-import { useState, useRef, useCallback, useMemo } from "react";
+import { useState, useRef, useCallback, useMemo, useEffect } from "react";
+import type { ChangeEvent, FormEvent } from "react";
 import { useFocusRegistry, HintOverlay } from "./keyboard";
 import { CommandPalette, createScaffoldActions, useCommandShortcut } from "./commands";
 import { BackendAccountPanel } from "./settings/BackendAccountPanel";
@@ -6,12 +7,47 @@ import { useBackendSession } from "./settings/useBackendSession";
 import { ConceptGraphWorkspace } from "./graph/ConceptGraphWorkspace";
 import { LessonPlanCatalogPanel } from "./lessonPlans/LessonPlanCatalogPanel";
 import { LessonPlanGraphPanel } from "./lessonPlans/LessonPlanGraphPanel";
+import {
+  MAX_DOCUMENT_BYTES,
+  normalizeDocumentMediaType,
+  validateDocumentDisplayName,
+  type DocumentMetadata,
+  type DocumentMediaType,
+} from "./api/documents";
+import type { PlanningJobStatus } from "./api/planningJobs";
+import { ApiTransportError } from "./api/transport";
 
 type CenterView = "concept" | "lesson-plan" | "closed";
 
 interface CenterViewSnapshot {
   readonly generation: symbol;
   readonly view: CenterView;
+}
+
+type UploadState =
+  | { readonly status: "idle" }
+  | { readonly status: "uploading"; readonly displayName: string }
+  | { readonly status: "uploaded"; readonly metadata: DocumentMetadata }
+  | { readonly status: "error"; readonly message: string };
+
+type PlanningState =
+  | { readonly status: "idle" }
+  | { readonly status: "submitting" }
+  | { readonly status: "accepted"; readonly jobStatus: PlanningJobStatus }
+  | { readonly status: "error" };
+
+interface ScopedState<T> {
+  readonly generation: symbol;
+  readonly value: T;
+}
+
+function documentMediaType(file: File): DocumentMediaType {
+  if (file.type) return normalizeDocumentMediaType(file.type);
+  const extension = file.name.toLowerCase().split(".").pop();
+  if (extension === "pdf") return "application/pdf";
+  if (extension === "txt") return "text/plain";
+  if (extension === "md" || extension === "markdown") return "text/markdown";
+  throw new ApiTransportError("configuration");
 }
 
 export default function App(): JSX.Element {
@@ -29,6 +65,137 @@ export default function App(): JSX.Element {
   } = useBackendSession();
 
   const backendGeneration = useMemo(() => Symbol(), [signedInBackend]);
+  const backendGenerationRef = useRef(backendGeneration);
+  backendGenerationRef.current = backendGeneration;
+  const [target, setTarget] = useState("");
+  const [uploadSnapshot, setUploadSnapshot] = useState<ScopedState<UploadState> | null>(null);
+  const [planningSnapshot, setPlanningSnapshot] = useState<ScopedState<PlanningState> | null>(null);
+  const activeUploadRef = useRef<{ readonly generation: symbol; readonly controller: AbortController } | null>(null);
+  const activePlanningRef = useRef<{ readonly generation: symbol; readonly controller: AbortController } | null>(null);
+  const uploadState =
+    uploadSnapshot?.generation === backendGeneration ? uploadSnapshot.value : { status: "idle" as const };
+  const planningState =
+    planningSnapshot?.generation === backendGeneration ? planningSnapshot.value : { status: "idle" as const };
+
+  useEffect(() => {
+    setTarget("");
+    setUploadSnapshot(null);
+    setPlanningSnapshot(null);
+    return () => {
+      activeUploadRef.current?.controller.abort();
+      activeUploadRef.current = null;
+      activePlanningRef.current?.controller.abort();
+      activePlanningRef.current = null;
+    };
+  }, [backendGeneration]);
+
+  const handleUpload = useCallback(async (file: File): Promise<void> => {
+    if (signedInBackend === null) return;
+    activeUploadRef.current?.controller.abort();
+    const controller = new AbortController();
+    const generation = Symbol();
+    const currentBackendGeneration = backendGeneration;
+    activeUploadRef.current = { generation, controller };
+    const isCurrent = () =>
+      activeUploadRef.current?.generation === generation &&
+      currentBackendGeneration === backendGenerationRef.current &&
+      !controller.signal.aborted;
+    try {
+      const displayName = validateDocumentDisplayName(file.name);
+      if (file.size < 1 || file.size > MAX_DOCUMENT_BYTES) {
+        throw new ApiTransportError("configuration");
+      }
+      const mediaType = documentMediaType(file);
+      const documentApi = signedInBackend.documentApi;
+      if (documentApi === undefined) throw new ApiTransportError("configuration");
+      setUploadSnapshot({
+        generation: backendGeneration,
+        value: { status: "uploading", displayName },
+      });
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (!isCurrent()) return;
+      const metadata = await documentApi.uploadDocument(
+        { displayName, mediaType, bytes },
+        controller.signal,
+      );
+      if (isCurrent()) {
+        activeUploadRef.current = null;
+        setUploadSnapshot({
+          generation: backendGeneration,
+          value: { status: "uploaded", metadata },
+        });
+      }
+    } catch {
+      if (isCurrent()) {
+        activeUploadRef.current = null;
+        setUploadSnapshot({
+          generation: backendGeneration,
+          value: {
+            status: "error",
+            message: "Document upload failed. Check the file and backend, then try again.",
+          },
+        });
+      }
+    }
+  }, [backendGeneration, signedInBackend]);
+
+  const handleTargetSubmit = useCallback((event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    if (signedInBackend === null || activePlanningRef.current !== null) return;
+    const topic = target.trim();
+    const length = Array.from(topic).length;
+    if (length < 3 || length > 512) {
+      setPlanningSnapshot({
+        generation: backendGeneration,
+        value: { status: "error" },
+      });
+      return;
+    }
+    const controller = new AbortController();
+    const generation = Symbol();
+    const currentBackendGeneration = backendGeneration;
+    activePlanningRef.current = { generation, controller };
+    setPlanningSnapshot({ generation: backendGeneration, value: { status: "submitting" } });
+    void Promise.resolve()
+      .then(() =>
+        signedInBackend.planningJobApi?.createPlanningJob({ topic }, controller.signal),
+      )
+      .then((result) => {
+        const isCurrent =
+          activePlanningRef.current?.generation === generation &&
+          currentBackendGeneration === backendGenerationRef.current &&
+          !controller.signal.aborted;
+        if (!isCurrent) return;
+        activePlanningRef.current = null;
+        if (result === undefined) {
+          setPlanningSnapshot({ generation: backendGeneration, value: { status: "error" } });
+          return;
+        }
+        setPlanningSnapshot({
+          generation: backendGeneration,
+          value: { status: "accepted", jobStatus: result.status },
+        });
+        if (result.status === "completed") {
+          setOpenedCatalogGeneration(backendGeneration);
+        }
+      })
+      .catch(() => {
+        if (
+          activePlanningRef.current?.generation === generation &&
+          currentBackendGeneration === backendGenerationRef.current &&
+          !controller.signal.aborted
+        ) {
+          activePlanningRef.current = null;
+          setPlanningSnapshot({ generation: backendGeneration, value: { status: "error" } });
+        }
+      });
+  }, [backendGeneration, signedInBackend, target]);
+
+  const handleUploadInput = useCallback((event: ChangeEvent<HTMLInputElement>): void => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (file) void handleUpload(file);
+  }, [handleUpload]);
 
   const [openedCatalogGeneration, setOpenedCatalogGeneration] = useState<symbol | null>(null);
   const isCatalogOpen = signedInBackend !== null && openedCatalogGeneration === backendGeneration;
@@ -270,7 +437,14 @@ export default function App(): JSX.Element {
                 </div>
               </>
             ) : (
-              <div className="flex flex-wrap items-center justify-center gap-2">
+              <div className="flex max-w-lg flex-col items-center gap-3 text-center">
+                {!isAnyGraphOpen && (
+                  <p className="text-xs text-foreground/70">
+                    Your learning workspace is ready. Open a graph or choose a lesson
+                    plan to load backend-reported concepts and learner dimensions.
+                  </p>
+                )}
+                <div className="flex flex-wrap items-center justify-center gap-2">
                 <button
                   type="button"
                   aria-expanded={isConceptGraphOpen}
@@ -307,6 +481,7 @@ export default function App(): JSX.Element {
                       : "Open lesson-plan graph"}
                   </button>
                 )}
+                </div>
               </div>
             )}
           </div>
@@ -335,7 +510,7 @@ export default function App(): JSX.Element {
         tabIndex={0}
         className="border-t border-foreground/20 p-4 bg-background focus:outline-none focus:ring-1 focus:ring-accent"
       >
-        <form onSubmit={(e) => e.preventDefault()} className="space-y-3">
+        <form onSubmit={handleTargetSubmit} className="space-y-3">
           <div>
             <label
               htmlFor="learning-request"
@@ -346,12 +521,41 @@ export default function App(): JSX.Element {
             <input
               id="learning-request"
               type="text"
-              readOnly
+              value={target}
+              onChange={(event) => {
+                setTarget(event.currentTarget.value);
+                setPlanningSnapshot({ generation: backendGeneration, value: { status: "idle" } });
+              }}
+              maxLength={1024}
+              readOnly={signedInBackend === null}
+              disabled={planningState.status === "submitting"}
               data-focus-target="learning-request-input"
               data-focus-target-order="1"
               placeholder="Enter a concept to learn (e.g., Eigenvectors, Gradient Descent)..."
               className="w-full bg-background border border-foreground/30 rounded px-3 py-2 text-xs text-foreground placeholder-foreground/40 focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent"
             />
+            <button
+              type="submit"
+              disabled={signedInBackend === null || planningState.status === "submitting"}
+              className="mt-2 rounded border border-foreground/20 bg-background px-3 py-1.5 text-xs text-foreground/80 hover:text-accent hover:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:opacity-40"
+            >
+              {planningState.status === "submitting" ? "Submitting…" : "Submit learning request"}
+            </button>
+            <p role="status" aria-label="Learning request status" aria-live="polite" aria-atomic="true" className="min-h-4 text-xs text-foreground/70">
+              {planningState.status === "submitting"
+                ? "Submitting planning request…"
+                : planningState.status === "error"
+                  ? Array.from(target.trim()).length < 3 || Array.from(target.trim()).length > 512
+                    ? "Enter a topic with 3 to 512 characters."
+                    : "Could not submit the planning request. Try again."
+                  : planningState.status === "accepted"
+                    ? planningState.jobStatus === "completed"
+                      ? "Planning completed. Select an available lesson plan to continue."
+                      : planningState.jobStatus === "failed" || planningState.jobStatus === "cancelled"
+                        ? `Planning ${planningState.jobStatus}. Edit the topic to try again.`
+                        : `Planning job ${planningState.jobStatus}. The lesson plan is not ready yet.`
+                    : ""}
+            </p>
           </div>
 
           <div>
@@ -364,11 +568,24 @@ export default function App(): JSX.Element {
             <input
               id="document-upload"
               type="file"
-              disabled
+              accept=".pdf,.txt,.md,.markdown,application/pdf,text/plain,text/markdown"
+              onChange={handleUploadInput}
+              disabled={signedInBackend === null || uploadState.status === "uploading"}
               data-focus-target="document-upload-input"
-              data-focus-target-order="2"
+              data-focus-target-order="3"
               className="block w-full text-xs text-foreground/50 file:mr-3 file:py-1.5 file:px-3 file:rounded file:border file:border-foreground/20 file:bg-foreground/5 file:text-foreground file:text-xs file:font-serif focus:outline-none focus:ring-1 focus:ring-accent"
             />
+            <p role="status" aria-label="Document upload status" aria-live="polite" aria-atomic="true" className="min-h-4 text-xs text-foreground/70">
+              {uploadState.status === "uploading"
+                ? `Uploading ${uploadState.displayName}…`
+                : uploadState.status === "uploaded"
+                  ? `Uploaded ${uploadState.metadata.display_name}. Source processing is pending; readiness is not reported by the backend.`
+                  : uploadState.status === "error"
+                    ? uploadState.message
+                    : signedInBackend === null
+                      ? "Sign in to upload a supporting document."
+                      : "Optional: PDF, plain text, or Markdown; up to 1 MiB."}
+            </p>
           </div>
         </form>
       </footer>
