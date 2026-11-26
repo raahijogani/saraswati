@@ -7,6 +7,7 @@ import { useBackendSession } from "./settings/useBackendSession";
 import { ConceptGraphWorkspace } from "./graph/ConceptGraphWorkspace";
 import { LessonPlanCatalogPanel } from "./lessonPlans/LessonPlanCatalogPanel";
 import { LessonPlanGraphPanel } from "./lessonPlans/LessonPlanGraphPanel";
+import { TeachingAssessmentPanel } from "./teaching/TeachingAssessmentPanel";
 import {
   MAX_DOCUMENT_BYTES,
   normalizeDocumentMediaType,
@@ -226,6 +227,7 @@ export default function App(): JSX.Element {
   const isLessonPlanGraphOpen =
     activeCenterView === "lesson-plan" && selectedPlanId !== null;
   const isAnyGraphOpen = isConceptGraphOpen || isLessonPlanGraphOpen;
+  const hasSelectedPlan = signedInBackend !== null && selectedPlanId !== null;
 
   const signOutNotice =
     signOutResult === "confirmed"
@@ -405,7 +407,7 @@ export default function App(): JSX.Element {
           data-focus-panel-order="2"
           tabIndex={0}
           className={`flex-1 min-w-0 overflow-y-auto p-4 flex flex-col border-foreground/20 focus:outline-none focus:ring-1 focus:ring-accent ${
-            isAnyGraphOpen ? "gap-4" : "items-center justify-center"
+            isAnyGraphOpen || hasSelectedPlan ? "gap-4" : "items-center justify-center"
           }`}
         >
           <div
@@ -498,6 +500,14 @@ export default function App(): JSX.Element {
               subgraphApi={signedInBackend.lessonPlanSubgraphApi}
               conceptApi={signedInBackend.conceptApi}
               learnerApi={signedInBackend.learnerApi}
+            />
+          )}
+          {hasSelectedPlan && (
+            <TeachingAssessmentPanel
+              key={selectedPlanId}
+              planId={selectedPlanId}
+              lessonState={{ planId: selectedPlanId, status: "unavailable" }}
+              assessmentState={{ planId: selectedPlanId, status: "unavailable" }}
             />
           )}
         </section>
