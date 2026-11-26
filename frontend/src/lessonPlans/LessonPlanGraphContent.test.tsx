@@ -80,6 +80,21 @@ describe('LessonPlanGraphContent', () => {
     expect(screen.getByText('Showing a limited lesson-plan graph.')).toBeVisible();
   });
 
+  it('represents an empty graph without inventing a target or selected concept', () => {
+    render(
+      <LessonPlanGraphContent
+        subgraph={makeGraph({ nodes: [], edges: [] })}
+        conceptApi={null}
+      />,
+    );
+
+    expect(screen.getByText('No target concept is available in this graph.')).toBeVisible();
+    expect(screen.getByText('No concepts to display.')).toBeVisible();
+    expect(screen.getByText('Selected concept: none')).toBeVisible();
+    expect(screen.queryByText('Untitled concept')).not.toBeInTheDocument();
+    expect(screen.queryByText(/current lesson position/i)).not.toBeInTheDocument();
+  });
+
   it('handles explicit selection, passes exact IDs and AbortSignal, and preserves native button focus', async () => {
     const getConcept = vi.fn().mockImplementation(async (id: string) => detail(id));
     const getQualitative = vi.fn().mockImplementation(async (id: string) => qualitative(id));

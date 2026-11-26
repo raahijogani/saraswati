@@ -18,6 +18,7 @@ export interface ConceptGraphOutlineProps {
   readonly selectedConceptId?: string | null;
   readonly currentConceptId?: string | null;
   readonly onSelectConcept: (conceptId: string) => void;
+  readonly focusTargetPrefix?: string;
 }
 
 export function ConceptGraphOutline({
@@ -25,6 +26,7 @@ export function ConceptGraphOutline({
   selectedConceptId,
   currentConceptId,
   onSelectConcept,
+  focusTargetPrefix,
 }: ConceptGraphOutlineProps): JSX.Element {
   const headingId = useId();
   const relationshipsHeadingId = useId();
@@ -62,7 +64,7 @@ export function ConceptGraphOutline({
       ) : (
         <>
           <ul role="list" className="flex flex-col gap-1.5 list-none p-0 m-0">
-            {graph.nodes.map((node) => {
+            {graph.nodes.map((node, index) => {
               const isSelected = selectedConceptId === node.id;
               const isCurrent = currentConceptId === node.id;
 
@@ -76,6 +78,12 @@ export function ConceptGraphOutline({
                     onClick={() => onSelectConcept(node.id)}
                     aria-pressed={isSelected}
                     aria-current={isCurrent ? 'step' : undefined}
+                    data-focus-target={
+                      focusTargetPrefix === undefined ? undefined : `${focusTargetPrefix}-${index + 1}`
+                    }
+                    data-focus-target-order={
+                      focusTargetPrefix === undefined ? undefined : index + 2
+                    }
                     className="text-left underline decoration-foreground/30 hover:decoration-accent hover:text-accent focus:outline-none focus-visible:ring-1 focus-visible:ring-accent rounded px-1 py-0.5 text-foreground transition-colors font-serif"
                   >
                     {nodeTitleById.get(node.id)}

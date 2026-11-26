@@ -87,16 +87,6 @@ const subgraphFixture2: LessonPlanSubgraph = {
   truncated: false,
 };
 
-const conceptCatalogFixture = {
-  items: [
-    {
-      id: targetConceptId1,
-      title: 'Calculus Limits',
-    },
-  ],
-  next_cursor: null,
-};
-
 const conceptDetailFixture: GraphConceptDetail = {
   id: targetConceptId1,
   title: 'Calculus Limits',
@@ -220,15 +210,37 @@ describe('App lesson-plan graph connection', () => {
     expect(fetcher).toHaveBeenCalledTimes(3);
     expect(screen.getByText('Lesson plan selected')).toBeInTheDocument();
 
-    // In center pane, persistent native toggle appears adjacent to concept graph toggle
+    // Selecting a plan replaces the concept-graph layout with the learning workspace.
+    expect(screen.queryByRole('button', { name: /concept graph/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Teaching and assessment workspace' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Current position and lesson-plan graph' })).toBeVisible();
+    expect(screen.getByText('Current lesson position is unavailable; no active teaching position is reported.')).toBeVisible();
+    const teachingPanel = container.querySelector('[data-focus-panel="teaching"]');
+    const positionPanel = container.querySelector('[data-focus-panel="lesson-plan-graph"]');
+    expect(teachingPanel).toHaveAttribute('data-focus-panel-order', '2');
+    expect(positionPanel).toHaveAttribute('data-focus-panel-order', '3');
+    expect(container.querySelector('[data-focus-panel="learning-inputs"]')).toHaveAttribute(
+      'data-focus-panel-order',
+      '4',
+    );
+    expect(teachingPanel?.className).toContain('focus:ring-accent');
+    expect(positionPanel?.className).toContain('focus:ring-accent');
+    const lessonPlansPanel = container.querySelector('[data-focus-panel="lesson-plans"]') as HTMLElement;
+    lessonPlansPanel.focus();
+    fireEvent.keyDown(window, { key: 'l' });
+    expect(document.activeElement).toBe(teachingPanel);
+    fireEvent.keyDown(window, { key: 'l' });
+    expect(document.activeElement).toBe(positionPanel);
+    fireEvent.keyDown(window, { key: 'j' });
     const planGraphToggle = screen.getByRole('button', { name: 'Open lesson-plan graph' });
-    expect(planGraphToggle).toBeInTheDocument();
+    expect(document.activeElement).toBe(planGraphToggle);
     expect(planGraphToggle).toHaveAttribute('aria-expanded', 'false');
-    // Ensure no duplicate or new focus targets added to registry
-    expect(planGraphToggle).not.toHaveAttribute('data-focus-target');
-    expect(container.querySelectorAll('[data-focus-target="knowledge-graph-canvas"]')).toHaveLength(1);
+    expect(planGraphToggle).toHaveAttribute('data-focus-target', 'lesson-plan-graph-toggle');
+    expect(planGraphToggle).toHaveAttribute('data-focus-target-order', '1');
+    expect(planGraphToggle.className).toContain('focus-visible:ring-accent');
+    expect(fetcher).toHaveBeenCalledTimes(3);
 
-    // 5. Open lesson-plan graph
+    // 5. Graph reads remain explicit.
     await click('Open lesson-plan graph');
 
     // Exactly one authorized GET to /api/v1/lesson-plans/{id}/subgraph without query parameters
@@ -243,7 +255,9 @@ describe('App lesson-plan graph connection', () => {
     // Truthful aria-expanded and toggle label
     expect(planGraphToggle).toHaveTextContent('Close lesson-plan graph');
     expect(planGraphToggle).toHaveAttribute('aria-expanded', 'true');
-    expect(conceptToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: /concept graph/i })).not.toBeInTheDocument();
+    expect(screen.getByText('Selected concept: none')).toBeInTheDocument();
+    expect(screen.getByText('Current lesson position is unavailable; no active teaching position is reported.')).toBeInTheDocument();
 
     // Target outline is rendered
     expect(screen.getByText('Target concept')).toBeInTheDocument();
@@ -251,12 +265,24 @@ describe('App lesson-plan graph connection', () => {
     expect(screen.getByRole('heading', { name: 'Graph concepts' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Calculus Limits' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Function Continuity' })).toBeInTheDocument();
+    const firstConceptTarget = screen.getByRole('button', { name: 'Calculus Limits' });
+    const secondConceptTarget = screen.getByRole('button', { name: 'Function Continuity' });
+    expect(firstConceptTarget).toHaveAttribute('data-focus-target', 'lesson-plan-concept-1');
+    expect(firstConceptTarget).toHaveAttribute('data-focus-target-order', '2');
+    expect(secondConceptTarget).toHaveAttribute('data-focus-target', 'lesson-plan-concept-2');
+    expect(secondConceptTarget).toHaveAttribute('data-focus-target-order', '3');
+    expect(firstConceptTarget.className).toContain('focus-visible:ring-accent');
+    expect(secondConceptTarget.className).toContain('focus-visible:ring-accent');
 
     // Verify NO concept/learner fetch before selection in outline
     expect(fetcher).toHaveBeenCalledTimes(4);
 
     // 6. Explicitly select concept from the outline
     await click('Calculus Limits');
+
+    // The selected graph concept is reported separately from the unavailable teaching position.
+    expect(screen.getByText('Selected concept: Calculus Limits')).toBeInTheDocument();
+    expect(screen.getByText('Current lesson position is unavailable; no active teaching position is reported.')).toBeInTheDocument();
 
     // Now exact concept detail and learner qualitative fetches are issued
     expect(fetcher).toHaveBeenCalledTimes(6);
@@ -332,9 +358,8 @@ describe('App lesson-plan graph connection', () => {
     expect(screen.getByRole('heading', { name: 'Graph concepts' })).toBeInTheDocument();
   });
 
-  it('aborts a pending plan read on selection change and ignores its late response', async () => {
+  it('aborts an open graph read when the selected plan changes without fetching the new plan, and ignores the stale response', async () => {
     const first = deferredResponse();
-    const second = deferredResponse();
     const fetcher = vi.fn<typeof fetch>(async (url) => {
       switch (url) {
         case `${origin}/health`:
@@ -346,7 +371,7 @@ describe('App lesson-plan graph connection', () => {
         case `${origin}/api/v1/lesson-plans/${planId1}/subgraph`:
           return first.promise;
         case `${origin}/api/v1/lesson-plans/${planId2}/subgraph`:
-          return second.promise;
+          return Response.json(subgraphFixture2);
         default:
           throw new Error(`Unexpected request: ${url}`);
       }
@@ -360,23 +385,30 @@ describe('App lesson-plan graph connection', () => {
     await click('Open lesson-plan graph');
     expect(fetcher).toHaveBeenCalledTimes(4);
     const [firstUrl, firstInit] = fetcher.mock.calls[3];
+    const firstSignal = firstInit?.signal as AbortSignal;
     expect(firstUrl).toBe(`${origin}/api/v1/lesson-plans/${planId1}/subgraph`);
-    expect(firstInit?.signal?.aborted).toBe(false);
+    expect(firstSignal.aborted).toBe(false);
 
     await click('Linear Algebra Foundations');
-    expect(firstInit?.signal?.aborted).toBe(true);
-    expect(fetcher).toHaveBeenCalledTimes(5);
-    const [secondUrl, secondInit] = fetcher.mock.calls[4];
-    expect(secondUrl).toBe(`${origin}/api/v1/lesson-plans/${planId2}/subgraph`);
-    expect(secondInit?.signal?.aborted).toBe(false);
-    expect(screen.getByText('Loading lesson-plan graph…')).toBeInTheDocument();
+    expect(firstSignal.aborted).toBe(true);
+    expect(fetcher).toHaveBeenCalledTimes(4);
+    expect(screen.getByRole('button', { name: 'Open lesson-plan graph' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    expect(screen.queryByText('Loading lesson-plan graph…')).not.toBeInTheDocument();
 
-    await act(async () => second.resolve(Response.json(subgraphFixture2)));
-    expect(screen.getByRole('button', { name: 'Eigenvalues' })).toBeInTheDocument();
     await act(async () => first.resolve(Response.json(subgraphFixture1)));
-    expect(screen.getByRole('button', { name: 'Eigenvalues' })).toBeInTheDocument();
-    expect(screen.queryByText('Calculus Limits')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Calculus Limits' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open lesson-plan graph' })).toBeInTheDocument();
+    expect(fetcher).toHaveBeenCalledTimes(4);
+
+    // Only an explicit graph open requests the newly selected plan.
+    await click('Open lesson-plan graph');
     expect(fetcher).toHaveBeenCalledTimes(5);
+    expect(fetcher.mock.calls[4][0]).toBe(`${origin}/api/v1/lesson-plans/${planId2}/subgraph`);
+    expect(screen.getByRole('button', { name: 'Eigenvalues' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Calculus Limits' })).not.toBeInTheDocument();
   });
 
   it('cancels pending read on close and settles stale response without displaying or reopening', async () => {
@@ -428,7 +460,7 @@ describe('App lesson-plan graph connection', () => {
     expect(document.activeElement).toBe(openBtn);
   });
 
-  it('enforces mutually exclusive center views: opening either closes/unmounts the other and retains truthful aria-expanded', async () => {
+  it('keeps the concept-graph toggle absent while a plan is selected and opens only its graph on request', async () => {
     const fetcher = vi.fn<typeof fetch>(async (url) => {
       switch (url) {
         case `${origin}/health`:
@@ -439,8 +471,6 @@ describe('App lesson-plan graph connection', () => {
           return Response.json(lessonPlansFixture);
         case `${origin}/api/v1/lesson-plans/${planId1}/subgraph`:
           return Response.json(subgraphFixture1);
-        case `${origin}/api/v1/graph/concepts?limit=50`:
-          return Response.json(conceptCatalogFixture);
         default:
           throw new Error(`Unexpected request: ${url}`);
       }
@@ -449,41 +479,18 @@ describe('App lesson-plan graph connection', () => {
 
     render(<App />);
     await adoptAndSignIn(origin);
-
     await click('Open lesson plans');
     await click('Introduction to Calculus');
 
-    const conceptToggle = screen.getByRole('button', { name: 'Open concept graph' });
-    const planToggle = screen.getByRole('button', { name: 'Open lesson-plan graph' });
-    expect(conceptToggle).toHaveAttribute('aria-expanded', 'false');
-    expect(planToggle).toHaveAttribute('aria-expanded', 'false');
-
-    // 1. Open concept graph
-    await click('Open concept graph');
-    expect(conceptToggle).toHaveTextContent('Close concept graph');
-    expect(conceptToggle).toHaveAttribute('aria-expanded', 'true');
-    expect(planToggle).toHaveTextContent('Open lesson-plan graph');
-    expect(planToggle).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.getByRole('region', { name: 'Concept catalog' })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Lesson-plan graph' })).not.toBeInTheDocument();
-
-    // 2. Open lesson-plan graph: closes/unmounts concept graph workspace
-    await click('Open lesson-plan graph');
-    expect(conceptToggle).toHaveTextContent('Open concept graph');
-    expect(conceptToggle).toHaveAttribute('aria-expanded', 'false');
-    expect(planToggle).toHaveTextContent('Close lesson-plan graph');
-    expect(planToggle).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.queryByRole('region', { name: 'Concept catalog' })).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Graph concepts' })).toBeInTheDocument();
-
-    // 3. Open concept graph again: closes/unmounts lesson-plan graph
-    await click('Open concept graph');
-    expect(conceptToggle).toHaveTextContent('Close concept graph');
-    expect(conceptToggle).toHaveAttribute('aria-expanded', 'true');
-    expect(planToggle).toHaveTextContent('Open lesson-plan graph');
-    expect(planToggle).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.getByRole('region', { name: 'Concept catalog' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /concept graph/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Graph concepts' })).not.toBeInTheDocument();
+    expect(fetcher).toHaveBeenCalledTimes(3);
+
+    await click('Open lesson-plan graph');
+    expect(fetcher).toHaveBeenCalledTimes(4);
+    expect(fetcher.mock.calls[3][0]).toBe(`${origin}/api/v1/lesson-plans/${planId1}/subgraph`);
+    expect(screen.getByRole('heading', { name: 'Graph concepts' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /concept graph/i })).not.toBeInTheDocument();
   });
 
   it('guards against signed-out or same-origin relogin auto-reactivation and prevents new handle from receiving previous handle graph', async () => {

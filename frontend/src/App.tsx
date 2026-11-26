@@ -210,14 +210,16 @@ export default function App(): JSX.Element {
       ? selectedPlanSnapshot.planId
       : null;
 
+  const [centerViewSnapshot, setCenterViewSnapshot] = useState<CenterViewSnapshot | null>(null);
+
   const handleSelectPlan = useCallback(
     (planId: string) => {
       setSelectedPlanSnapshot({ generation: backendGeneration, planId });
+      setCenterViewSnapshot({ generation: backendGeneration, view: "closed" });
     },
     [backendGeneration],
   );
 
-  const [centerViewSnapshot, setCenterViewSnapshot] = useState<CenterViewSnapshot | null>(null);
   const activeCenterView: CenterView =
     signedInBackend !== null && centerViewSnapshot?.generation === backendGeneration
       ? centerViewSnapshot.view
@@ -226,7 +228,6 @@ export default function App(): JSX.Element {
   const isConceptGraphOpen = activeCenterView === "concept";
   const isLessonPlanGraphOpen =
     activeCenterView === "lesson-plan" && selectedPlanId !== null;
-  const isAnyGraphOpen = isConceptGraphOpen || isLessonPlanGraphOpen;
   const hasSelectedPlan = signedInBackend !== null && selectedPlanId !== null;
 
   const signOutNotice =
@@ -341,15 +342,15 @@ export default function App(): JSX.Element {
         {signOutNotice}
       </div>
 
-      {/* Main Workspace: Split between Left (Lesson Plans) and Center (Knowledge Graph) */}
-      <main className="flex flex-1 min-h-0 overflow-hidden">
+      {/* Main Workspace: lesson plans remain alongside the current learning view. */}
+      <main className="flex flex-1 min-h-0 overflow-hidden max-md:flex-col">
         {/* Left: Lesson Plans Panel */}
         <section
           aria-labelledby="lesson-plans-heading"
           data-focus-panel="lesson-plans"
           data-focus-panel-order="1"
           tabIndex={0}
-          className={`w-72 shrink-0 border-r border-foreground/20 p-4 flex flex-col focus:outline-none focus:ring-1 focus:ring-accent ${
+          className={`w-72 shrink-0 border-r border-foreground/20 p-4 flex flex-col focus:outline-none focus:ring-1 focus:ring-accent max-md:w-full max-md:max-h-[30dvh] max-md:border-r-0 max-md:border-b ${
             isCatalogOpen ? "gap-4 overflow-y-auto" : signedInBackend === null ? "justify-between" : "gap-3"
           }`}
         >
@@ -400,123 +401,151 @@ export default function App(): JSX.Element {
           )}
         </section>
 
-        {/* Center: Knowledge Graph Overview Placeholder */}
-        <section
-          aria-labelledby="knowledge-graph-heading"
-          data-focus-panel="knowledge-graph"
-          data-focus-panel-order="2"
-          tabIndex={0}
-          className={`flex-1 min-w-0 overflow-y-auto p-4 flex flex-col border-foreground/20 focus:outline-none focus:ring-1 focus:ring-accent ${
-            isAnyGraphOpen || hasSelectedPlan ? "gap-4" : "items-center justify-center"
-          }`}
-        >
-          <div
-            className={
-              isAnyGraphOpen
-                ? "flex flex-wrap items-center justify-between gap-4"
-                : "max-w-md text-center"
-            }
-          >
-            <h2
-              id="knowledge-graph-heading"
-              className="text-xs uppercase tracking-widest text-accent font-bold mb-2"
+        {hasSelectedPlan ? (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <section
+              aria-label="Teaching and assessment workspace"
+              data-focus-panel="teaching"
+              data-focus-panel-order="2"
+              tabIndex={0}
+              className="min-h-0 flex-1 overflow-y-auto p-4 focus:outline-none focus:ring-1 focus:ring-accent"
             >
-              Knowledge Graph
-            </h2>
-            {signedInBackend === null ? (
-              <>
-                <p className="text-xs text-foreground/70 mb-4">
-                  Knowledge graph overview is empty. Select or create a lesson plan
-                  to visualize concepts and learner mastery.
-                </p>
-                <div
-                  tabIndex={0}
-                  data-focus-target="knowledge-graph-canvas"
-                  data-focus-target-order="1"
-                  className="h-32 w-full border border-dashed border-foreground/20 rounded flex items-center justify-center text-xs text-foreground/40 font-mono focus:outline-none focus:ring-1 focus:ring-accent"
+              <div data-layout-slot="teaching">
+                <TeachingAssessmentPanel
+                  key={selectedPlanId}
+                  planId={selectedPlanId}
+                  lessonState={{ planId: selectedPlanId, status: "unavailable" }}
+                  assessmentState={{ planId: selectedPlanId, status: "unavailable" }}
+                />
+              </div>
+            </section>
+
+            <section
+              aria-labelledby="plan-graph-position-heading"
+              data-focus-panel="lesson-plan-graph"
+              data-focus-panel-order="3"
+              tabIndex={0}
+              className="max-h-[45%] min-h-36 shrink-0 overflow-y-auto border-t border-foreground/20 p-4 focus:outline-none focus:ring-1 focus:ring-accent max-md:max-h-[40%]"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2
+                  id="plan-graph-position-heading"
+                  className="text-xs uppercase tracking-widest text-accent font-bold"
                 >
-                  [ Graph canvas placeholder ]
-                </div>
-              </>
-            ) : (
-              <div className="flex max-w-lg flex-col items-center gap-3 text-center">
-                {!isAnyGraphOpen && (
-                  <p className="text-xs text-foreground/70">
-                    Your learning workspace is ready. Open a graph or choose a lesson
-                    plan to load backend-reported concepts and learner dimensions.
-                  </p>
-                )}
-                <div className="flex flex-wrap items-center justify-center gap-2">
+                  Current position and lesson-plan graph
+                </h2>
                 <button
                   type="button"
-                  aria-expanded={isConceptGraphOpen}
-                  data-focus-target="knowledge-graph-canvas"
+                  aria-expanded={isLessonPlanGraphOpen}
+                  data-focus-target="lesson-plan-graph-toggle"
                   data-focus-target-order="1"
                   onClick={(event) => {
                     event.currentTarget.focus();
                     setCenterViewSnapshot(
-                      isConceptGraphOpen
+                      isLessonPlanGraphOpen
                         ? { generation: backendGeneration, view: "closed" }
-                        : { generation: backendGeneration, view: "concept" },
+                        : { generation: backendGeneration, view: "lesson-plan" },
                     );
                   }}
-                  className="rounded border border-foreground/20 bg-background px-3 py-1.5 text-xs text-foreground/80 hover:text-accent hover:border-accent focus:outline-none focus:ring-1 focus:ring-accent font-serif"
+                  className="rounded border border-foreground/20 bg-background px-3 py-1.5 text-xs text-foreground/80 hover:text-accent hover:border-accent focus:outline-none focus-visible:ring-1 focus-visible:ring-accent font-serif"
                 >
-                  {isConceptGraphOpen ? "Close concept graph" : "Open concept graph"}
+                  {isLessonPlanGraphOpen ? "Close lesson-plan graph" : "Open lesson-plan graph"}
                 </button>
-                {selectedPlanId !== null && (
+              </div>
+              <p role="status" aria-live="polite" className="mt-2 text-xs text-foreground/70">
+                Current lesson position is unavailable; no active teaching position is reported.
+              </p>
+              {!isLessonPlanGraphOpen ? (
+                <p role="status" aria-live="polite" className="mt-1 text-xs text-foreground/60">
+                  The plan graph has not been loaded. Open it to request the accepted plan graph.
+                </p>
+              ) : (
+                <div data-layout-slot="plan-graph" className="mt-3">
+                  <LessonPlanGraphPanel
+                    planId={selectedPlanId}
+                    subgraphApi={signedInBackend.lessonPlanSubgraphApi}
+                    conceptApi={signedInBackend.conceptApi}
+                    learnerApi={signedInBackend.learnerApi}
+                  />
+                </div>
+              )}
+            </section>
+          </div>
+        ) : (
+          <section
+            aria-labelledby="knowledge-graph-heading"
+            data-focus-panel="knowledge-graph"
+            data-focus-panel-order="2"
+            tabIndex={0}
+            className={`flex min-w-0 flex-1 flex-col overflow-y-auto border-foreground/20 p-4 focus:outline-none focus:ring-1 focus:ring-accent ${
+              isConceptGraphOpen ? "gap-4" : "items-center justify-center"
+            }`}
+          >
+            <div className={isConceptGraphOpen ? "flex flex-wrap items-center justify-between gap-4" : "max-w-md text-center"}>
+              <h2
+                id="knowledge-graph-heading"
+                className="mb-2 text-xs uppercase tracking-widest text-accent font-bold"
+              >
+                Knowledge Graph
+              </h2>
+              {signedInBackend === null ? (
+                <>
+                  <p className="mb-4 text-xs text-foreground/70">
+                    Knowledge graph overview is empty. Select or create a lesson plan
+                    to visualize concepts and learner mastery.
+                  </p>
+                  <div
+                    tabIndex={0}
+                    data-focus-target="knowledge-graph-canvas"
+                    data-focus-target-order="1"
+                    className="flex h-32 w-full items-center justify-center rounded border border-dashed border-foreground/20 text-xs text-foreground/40 font-mono focus:outline-none focus:ring-1 focus:ring-accent"
+                  >
+                    [ Graph canvas placeholder ]
+                  </div>
+                </>
+              ) : (
+                <div className="flex max-w-lg flex-col items-center gap-3 text-center">
+                  {!isConceptGraphOpen && (
+                    <p className="text-xs text-foreground/70">
+                      Your learning workspace is ready. Open the knowledge graph or choose a
+                      lesson plan to load backend-reported concepts and learner dimensions.
+                    </p>
+                  )}
                   <button
                     type="button"
-                    aria-expanded={isLessonPlanGraphOpen}
+                    aria-expanded={isConceptGraphOpen}
+                    data-focus-target="knowledge-graph-canvas"
+                    data-focus-target-order="1"
                     onClick={(event) => {
                       event.currentTarget.focus();
                       setCenterViewSnapshot(
-                        isLessonPlanGraphOpen
+                        isConceptGraphOpen
                           ? { generation: backendGeneration, view: "closed" }
-                          : { generation: backendGeneration, view: "lesson-plan" },
+                          : { generation: backendGeneration, view: "concept" },
                       );
                     }}
                     className="rounded border border-foreground/20 bg-background px-3 py-1.5 text-xs text-foreground/80 hover:text-accent hover:border-accent focus:outline-none focus:ring-1 focus:ring-accent font-serif"
                   >
-                    {isLessonPlanGraphOpen
-                      ? "Close lesson-plan graph"
-                      : "Open lesson-plan graph"}
+                    {isConceptGraphOpen ? "Close concept graph" : "Open concept graph"}
                   </button>
-                )}
                 </div>
-              </div>
+              )}
+            </div>
+            {signedInBackend !== null && isConceptGraphOpen && (
+              <ConceptGraphWorkspace
+                conceptApi={signedInBackend.conceptApi}
+                neighborhoodApi={signedInBackend.neighborhoodApi}
+                learnerApi={signedInBackend.learnerApi}
+              />
             )}
-          </div>
-          {signedInBackend !== null && isConceptGraphOpen && (
-            <ConceptGraphWorkspace
-              conceptApi={signedInBackend.conceptApi}
-              neighborhoodApi={signedInBackend.neighborhoodApi}
-              learnerApi={signedInBackend.learnerApi}
-            />
-          )}
-          {signedInBackend !== null && isLessonPlanGraphOpen && (
-            <LessonPlanGraphPanel
-              planId={selectedPlanId}
-              subgraphApi={signedInBackend.lessonPlanSubgraphApi}
-              conceptApi={signedInBackend.conceptApi}
-              learnerApi={signedInBackend.learnerApi}
-            />
-          )}
-          {hasSelectedPlan && (
-            <TeachingAssessmentPanel
-              key={selectedPlanId}
-              planId={selectedPlanId}
-              lessonState={{ planId: selectedPlanId, status: "unavailable" }}
-              assessmentState={{ planId: selectedPlanId, status: "unavailable" }}
-            />
-          )}
-        </section>
+          </section>
+        )}
       </main>
 
       {/* Bottom: Learning Request and Document Upload Input Area */}
       <footer
         data-focus-panel="learning-inputs"
-        data-focus-panel-order="3"
+        data-focus-panel-order={hasSelectedPlan ? "4" : "3"}
         tabIndex={0}
         className="border-t border-foreground/20 p-4 bg-background focus:outline-none focus:ring-1 focus:ring-accent"
       >

@@ -106,7 +106,7 @@ describe('App lesson plans catalog', () => {
     expect(screen.queryByRole('button', { name: /lesson plans/i })).not.toBeInTheDocument();
     expect(screen.getByText('Startup: No lesson plan selected')).toBeInTheDocument();
 
-    // Three-pane focus panels exist in order
+    // Signed-out focus panels exist in order
     expect(container.querySelector('[data-focus-panel="lesson-plans"]')).toHaveAttribute(
       'data-focus-panel-order',
       '1',
@@ -174,12 +174,34 @@ describe('App lesson plans catalog', () => {
     // Selection does not issue additional requests
     expect(fetcher).toHaveBeenCalledTimes(3);
 
-    // No automatic graph open
-    expect(screen.getByRole('button', { name: 'Open concept graph' })).toHaveAttribute(
-      'aria-expanded',
-      'false',
+    // Selection composes the teaching workspace and current-position/graph panels,
+    // but neither opens the graph nor introduces an implicit graph read.
+    expect(screen.queryByRole('button', { name: /concept graph/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Teaching and assessment workspace' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Current position and lesson-plan graph' })).toBeVisible();
+    expect(screen.getByText('Current lesson position is unavailable; no active teaching position is reported.')).toBeVisible();
+    const teachingPanel = container.querySelector('[data-focus-panel="teaching"]');
+    const graphPanel = container.querySelector('[data-focus-panel="lesson-plan-graph"]');
+    expect(teachingPanel).toHaveAttribute('data-focus-panel-order', '2');
+    expect(graphPanel).toHaveAttribute('data-focus-panel-order', '3');
+    expect(container.querySelector('[data-focus-panel="learning-inputs"]')).toHaveAttribute(
+      'data-focus-panel-order',
+      '4',
     );
-    expect(screen.queryByRole('button', { name: 'Close concept graph' })).not.toBeInTheDocument();
+    expect(teachingPanel?.className).toContain('focus:ring-accent');
+    expect(graphPanel?.className).toContain('focus:ring-accent');
+    expect(screen.getByRole('button', { name: 'Open lesson-plan graph' })).toHaveAttribute(
+      'data-focus-target',
+      'lesson-plan-graph-toggle',
+    );
+    expect(screen.getByRole('button', { name: 'Open lesson-plan graph' })).toHaveAttribute(
+      'data-focus-target-order',
+      '1',
+    );
+    expect(screen.getByRole('button', { name: 'Open lesson-plan graph' }).className).toContain(
+      'focus-visible:ring-accent',
+    );
+    expect(screen.getByText('The plan graph has not been loaded. Open it to request the accepted plan graph.')).toBeVisible();
 
     // Selected marker displayed on accepted panel item
     expect(screen.getByText('Selected')).toBeInTheDocument();
