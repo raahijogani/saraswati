@@ -154,6 +154,7 @@ bash deploy/test-compose.sh
 
 Key guarantees provided by `test-compose.sh`:
 - **Location agnostic**: Can be executed from any working directory.
+- **Local daemon only**: Rejects remote `DOCKER_HOST` values and alternate Docker contexts; requires a reachable default Unix socket before allocating test resources.
 - **Isolated execution**: Generates a unique Compose project name (`saraswati_test_<run_id>`) and unique image tag (`saraswati-api:test-<run_id>`) with its own containers, networks, and named volumes.
 - **Isolated environment**: Overrides `DATABASE_URL`, `POSTGRES_*`, `API_PORT=0`, `COMPOSE_PROFILES=""`, unsets inherited `COMPOSE_FILE`, and isolates Compose configuration (`--env-file /dev/null`) via a `compose()` wrapper to ensure no host or external developer state leaks into test services.
 - **No port collisions**: Sets `API_PORT=0` so Docker allocates an ephemeral kernel port without colliding with a developer's running instance on port 8000.
@@ -161,7 +162,11 @@ Key guarantees provided by `test-compose.sh`:
 - **In-container health probe**: Queries `GET /health` inside the `api` container using Python standard library `urllib` without requiring Python, curl, or httpx on the host.
 - **Schema verification**: Inspects `alembic_version` (verifying `20261123_0009`) and confirms the presence of core schema tables (`users`, `concepts`, `concept_edges`, `lesson_plans`, `lesson_plan_memberships`, `learner_states`) via `psql` inside the `db` container.
 - **Volume persistence across restarts**: Writes `.compose-persistence-marker` through the API container into `SARASWATI_DOCUMENT_STORAGE_ROOT`, inserts a test row into `users`, issues `compose restart`, waits for services to recover healthy status, and confirms both the PostgreSQL test row and the private document volume marker persist across service restart.
+- **Local remote-like origin fixture**: Creates a one-day, self-signed certificate and temporary Nginx configuration outside the repository. The opt-in `remote-like` profile publishes a TLS-only proxy on loopback; the test verifies certificate-checked HTTPS, rejects plaintext HTTP on that listener, verifies the API is loopback-only and PostgreSQL has no published host port, and confirms forged forwarded IP headers do not control the API authentication peer limiter. All generated test material and Docker resources are removed by the test cleanup trap.
+- **PostgreSQL backup and restore**: Seeds synthetic concepts for two distinct owners, creates a custom-format `pg_dump`, restores it into a disposable database in the test container, and verifies each owner retains only its own fixture row. The entire database and all fixtures are discarded with the isolated Compose project.
 - **Safe cleanup trap**: Cleans up only the test run's isolated resources (`compose down -v --remove-orphans`) and unique project image tag upon exit, error, or interruption. Never touches shared images or any other container, volume, network on the host.
+
+These are deterministic local checks only. The generated certificate, `.test` origin, and loopback proxy do not validate Tailscale DNS, tailnet membership, a production certificate chain, public exposure, or deployment on a live server. No external host or real tailnet credential is used.
 
 ---
 

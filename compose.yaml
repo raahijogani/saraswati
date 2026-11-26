@@ -57,6 +57,20 @@ services:
       retries: 5
       start_period: 5s
 
+  remote_proxy:
+    image: nginx:1.27-alpine
+    profiles: ["remote-like"]
+    restart: "no"
+    volumes:
+      - "${REMOTE_PROXY_CONFIG_FILE:-/dev/null}:/etc/nginx/conf.d/default.conf:ro"
+      - "${REMOTE_PROXY_TLS_CERT_FILE:-/dev/null}:/etc/nginx/server.crt:ro"
+      - "${REMOTE_PROXY_TLS_KEY_FILE:-/dev/null}:/etc/nginx/server.key:ro"
+    ports:
+      - "127.0.0.1::443"
+    depends_on:
+      api:
+        condition: service_healthy
+
 volumes:
   db_data:
   document_data:
