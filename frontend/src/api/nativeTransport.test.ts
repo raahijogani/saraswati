@@ -466,6 +466,34 @@ describe('createNativeApiTransport', () => {
       expect(res3).toBeNull();
     });
 
+    it('passes authenticated document-content bytes through as Uint8Array', async () => {
+      const invoke = vi.fn().mockResolvedValue({
+        kind: 'bytes',
+        content_type: 'text/markdown',
+        bytes: [35, 32, 72, 105],
+      });
+      const transport = createNativeApiTransport({
+        baseUrl: 'http://localhost:8000',
+        getAccessToken: async () => VALID_TOKEN,
+        invoke,
+      });
+
+      const result = await transport.request(
+        '/api/v1/documents/a0000000-0000-4000-8000-000000000001/content'
+      ) as { content_type: string; bytes: Uint8Array };
+
+      expect(result.content_type).toBe('text/markdown');
+      expect(Array.from(result.bytes)).toEqual([35, 32, 72, 105]);
+      expect(invoke).toHaveBeenCalledWith('backend_request', {
+        origin: 'http://localhost:8000',
+        operation: {
+          kind: 'document_content',
+          id: 'a0000000-0000-4000-8000-000000000001',
+        },
+        auth: { kind: 'bearer', token: VALID_TOKEN },
+      });
+    });
+
     it('sanitizes malformed IPC replies into protocol errors', async () => {
       const badReplies = [
         { kind: 'json' }, // missing value

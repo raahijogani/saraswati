@@ -7,7 +7,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::backend_http::{BackendHttpAuth, BackendHttpClient, BackendHttpError};
+use crate::backend_http::{
+    BackendHttpAuth, BackendHttpClient, BackendHttpError, BackendHttpResponse,
+};
 use crate::backend_operation::{BackendOperation, Direction, EdgeType, NeighborhoodQuery};
 use crate::backend_origin::BackendOrigin;
 
@@ -26,7 +28,7 @@ struct BackendIpcRequestDto<'a> {
     auth: AuthDto<'a>,
 }
 
-/// Allowed operation variants matching the 9 backend operations.
+/// Allowed operation variants available through native backend IPC.
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum OperationDto<'a> {
@@ -71,6 +73,12 @@ enum OperationDto<'a> {
         max_nodes: Option<u16>,
         #[serde(default)]
         max_edges: Option<u16>,
+    },
+    DocumentMetadata {
+        id: &'a str,
+    },
+    DocumentContent {
+        id: &'a str,
     },
 }
 
@@ -250,11 +258,34 @@ impl From<BackendHttpError> for BackendIpcError {
 }
 
 /// Structured successful IPC response returned to the frontend.
-#[derive(Serialize, Debug, PartialEq, Eq)]
+#[derive(Serialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum BackendIpcResponse {
-    Json { value: serde_json::Value },
+    Json {
+        value: serde_json::Value,
+    },
+    Bytes {
+        content_type: &'static str,
+        bytes: Vec<u8>,
+    },
     NoContent,
+}
+
+impl std::fmt::Debug for BackendIpcResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Json { value } => f.debug_struct("Json").field("value", value).finish(),
+            Self::Bytes {
+                content_type,
+                bytes,
+            } => f
+                .debug_struct("Bytes")
+                .field("content_type", content_type)
+                .field("length", &bytes.len())
+                .finish(),
+            Self::NoContent => f.write_str("NoContent"),
+        }
+    }
 }
 
 /// Validate field bounds on the borrowed `serde_json::Value` before copying or materializing.
@@ -369,6 +400,8 @@ pub(crate) async fn handle_backend_request(
             max_nodes,
             max_edges,
         },
+        OperationDto::DocumentMetadata { id } => BackendOperation::DocumentMetadata { id },
+        OperationDto::DocumentContent { id } => BackendOperation::DocumentContent { id },
     };
 
     let auth = req_dto.auth.into_backend_auth();
@@ -379,8 +412,15 @@ pub(crate) async fn handle_backend_request(
         .map_err(BackendIpcError::from)?;
 
     let response = match res {
-        Some(val) => BackendIpcResponse::Json { value: val },
-        None => BackendIpcResponse::NoContent,
+        BackendHttpResponse::Json(value) => BackendIpcResponse::Json { value },
+        BackendHttpResponse::Bytes {
+            content_type,
+            bytes,
+        } => BackendIpcResponse::Bytes {
+            content_type,
+            bytes,
+        },
+        BackendHttpResponse::NoContent => BackendIpcResponse::NoContent,
     };
 
     Ok(response)
@@ -402,6 +442,7 @@ pub(crate) async fn backend_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     const VALID_UUID: &str = "018f3a5b-7c8d-7e9f-8a1b-2c3d4e5f6a7b";
     const VALID_CURSOR: &str = "v1.AAAAAAAAAAAAAAAAAAAAAA";
@@ -409,7 +450,7 @@ mod tests {
     const VALID_TOKEN: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP123";
 
     #[test]
-    fn test_exact_all_nine_operations_accepted() {
+    fn test_all_supported_operations_accepted_by_dto() {
         let cases = vec![
             (
                 serde_json::json!({
@@ -495,6 +536,22 @@ mod tests {
                 serde_json::json!({
                     "origin": VALID_ORIGIN,
                     "operation": { "kind": "lesson_plan_catalog" },
+                    "auth": { "kind": "bearer", "token": VALID_TOKEN }
+                }),
+                true,
+            ),
+            (
+                serde_json::json!({
+                    "origin": VALID_ORIGIN,
+                    "operation": { "kind": "document_metadata", "id": VALID_UUID },
+                    "auth": { "kind": "bearer", "token": VALID_TOKEN }
+                }),
+                true,
+            ),
+            (
+                serde_json::json!({
+                    "origin": VALID_ORIGIN,
+                    "operation": { "kind": "document_content", "id": VALID_UUID },
                     "auth": { "kind": "bearer", "token": VALID_TOKEN }
                 }),
                 true,
@@ -892,6 +949,16 @@ mod tests {
                 "operation": { "kind": "lesson_plan_subgraph", "id": VALID_UUID },
                 "auth": { "kind": "login", "username": "valid_user", "password": "valid_password_123" }
             }),
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "document_metadata", "id": VALID_UUID },
+                "auth": { "kind": "none" }
+            }),
+            serde_json::json!({
+                "origin": VALID_ORIGIN,
+                "operation": { "kind": "document_content", "id": VALID_UUID },
+                "auth": { "kind": "none" }
+            }),
         ];
 
         for val in mismatched_pairs {
@@ -1013,6 +1080,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_document_content_ipc_returns_bounded_typed_bytes() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let response_body = b"document\0\xff".to_vec();
+        let server_body = response_body.clone();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0u8; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let count = stream.read(&mut chunk).await.unwrap();
+                assert_ne!(count, 0, "request ended before headers completed");
+                request.extend_from_slice(&chunk[..count]);
+            }
+            let request_text = std::str::from_utf8(&request).unwrap();
+            assert!(request_text.starts_with(&format!(
+                "GET /api/v1/documents/{VALID_UUID}/content HTTP/1.1\r\n"
+            )));
+            assert!(request_text.to_ascii_lowercase().contains(&format!(
+                "authorization: bearer {}",
+                VALID_TOKEN.to_ascii_lowercase()
+            )));
+
+            let response_headers = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                server_body.len()
+            );
+            stream.write_all(response_headers.as_bytes()).await.unwrap();
+            stream.write_all(&server_body).await.unwrap();
+        });
+
+        let client = BackendHttpClient::new().unwrap();
+        let body = tauri::ipc::InvokeBody::Json(serde_json::json!({
+            "origin": origin,
+            "operation": { "kind": "document_content", "id": VALID_UUID },
+            "auth": { "kind": "bearer", "token": VALID_TOKEN }
+        }));
+        let (response, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            let response = handle_backend_request(&body, &client).await;
+            server.await.unwrap();
+            (response, ())
+        })
+        .await
+        .expect("document content request completed");
+
+        assert_eq!(
+            response,
+            Ok(BackendIpcResponse::Bytes {
+                content_type: "text/plain",
+                bytes: response_body,
+            })
+        );
+        assert!(!format!("{response:?}").contains("document"));
+    }
+
+    #[tokio::test]
     async fn test_lesson_plan_subgraph_invalid_cases_rejected_before_network() {
         let client = BackendHttpClient::new().unwrap();
 
@@ -1037,6 +1163,56 @@ mod tests {
                 Err(BackendIpcError::invalid_request())
             );
         }
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
+
+    #[tokio::test]
+    async fn test_document_operations_reject_bad_ids_auth_and_origins_before_network() {
+        let client = BackendHttpClient::new().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let local_origin = format!("http://{}", listener.local_addr().unwrap());
+        let invalid_ids = [
+            "550E8400-E29B-41D4-A716-446655440000",
+            "550e8400-e29b-41d4-a716-44665544000g",
+            "550e8400e29b41d4a716446655440000",
+            "../content",
+        ];
+
+        for id in invalid_ids {
+            for kind in ["document_metadata", "document_content"] {
+                let body = tauri::ipc::InvokeBody::Json(serde_json::json!({
+                    "origin": &local_origin,
+                    "operation": { "kind": kind, "id": id },
+                    "auth": { "kind": "bearer", "token": VALID_TOKEN }
+                }));
+                assert_eq!(
+                    handle_backend_request(&body, &client).await,
+                    Err(BackendIpcError::invalid_request())
+                );
+            }
+        }
+
+        for origin in [
+            "http://example.test",
+            "https://example.test/",
+            "https://EXAMPLE.test",
+            "ftp://example.test",
+        ] {
+            let body = tauri::ipc::InvokeBody::Json(serde_json::json!({
+                "origin": origin,
+                "operation": { "kind": "document_content", "id": VALID_UUID },
+                "auth": { "kind": "bearer", "token": VALID_TOKEN }
+            }));
+            assert_eq!(
+                handle_backend_request(&body, &client).await,
+                Err(BackendIpcError::invalid_request())
+            );
+        }
+
         assert_eq!(
             listener.accept().unwrap_err().kind(),
             std::io::ErrorKind::WouldBlock
@@ -1088,8 +1264,8 @@ mod tests {
         for origin in invalid_origins {
             let body = tauri::ipc::InvokeBody::Json(serde_json::json!({
                 "origin": origin,
-                "operation": { "kind": "health" },
-                "auth": { "kind": "none" }
+                "operation": { "kind": "document_content", "id": VALID_UUID },
+                "auth": { "kind": "bearer", "token": VALID_TOKEN }
             }));
             assert_eq!(
                 handle_backend_request(&body, &client).await,
@@ -1136,8 +1312,8 @@ mod tests {
         let client = BackendHttpClient::new().unwrap();
         let body = tauri::ipc::InvokeBody::Json(serde_json::json!({
             "origin": origin,
-            "operation": { "kind": "health" },
-            "auth": { "kind": "none" }
+            "operation": { "kind": "document_content", "id": VALID_UUID },
+            "auth": { "kind": "bearer", "token": VALID_TOKEN }
         }));
 
         let (ipc_result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
@@ -1230,6 +1406,23 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&no_content).unwrap(),
             serde_json::json!({ "kind": "no_content" })
+        );
+
+        let bytes = BackendIpcResponse::Bytes {
+            content_type: "application/pdf",
+            bytes: vec![0, 255, 17],
+        };
+        assert_eq!(
+            serde_json::to_value(&bytes).unwrap(),
+            serde_json::json!({
+                "kind": "bytes",
+                "content_type": "application/pdf",
+                "bytes": [0, 255, 17]
+            })
+        );
+        assert_eq!(
+            format!("{bytes:?}"),
+            "Bytes { content_type: \"application/pdf\", length: 3 }"
         );
     }
 }

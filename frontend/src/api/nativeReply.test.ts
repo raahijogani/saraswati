@@ -37,6 +37,61 @@ describe('decodeNativeBackendReply', () => {
     expect(decodeNativeBackendReply({ value: 'swapped_keys', kind: 'json' })).toBe('swapped_keys');
   });
 
+  it('decodes bounded document bytes into a copied Uint8Array', () => {
+    const wireBytes = [0, 1, 127, 255];
+    const decoded = decodeNativeBackendReply({
+      kind: 'bytes',
+      content_type: 'application/pdf',
+      bytes: wireBytes,
+    }) as { content_type: string; bytes: Uint8Array };
+
+    expect(decoded.content_type).toBe('application/pdf');
+    expect(decoded.bytes).toBeInstanceOf(Uint8Array);
+    expect(Array.from(decoded.bytes)).toEqual(wireBytes);
+    expect(decoded.bytes).not.toBe(wireBytes);
+    wireBytes[0] = 99;
+    expect(decoded.bytes[0]).toBe(0);
+  });
+
+  it('rejects malformed or oversized document byte envelopes without leaking data', () => {
+    const oversized = new Array(1_048_577);
+    const getter = vi.fn(() => 1);
+    const accessorBytes = [1];
+    Object.defineProperty(accessorBytes, '0', { get: getter });
+    const extraBytes = Object.assign([1], { extra: true });
+    const sparseBytes = new Array(1);
+    const malformed = [
+      { kind: 'bytes', content_type: 'application/octet-stream', bytes: [1] },
+      { kind: 'bytes', content_type: 'Application/PDF', bytes: [1] },
+      { kind: 'bytes', content_type: 'text/plain; charset=utf-8', bytes: [1] },
+      { kind: 'bytes', content_type: 'text/plain', bytes: [] },
+      { kind: 'bytes', content_type: 'text/plain', bytes: oversized },
+      { kind: 'bytes', content_type: 'text/plain', bytes: [1, -1] },
+      { kind: 'bytes', content_type: 'text/plain', bytes: [1, 256] },
+      { kind: 'bytes', content_type: 'text/plain', bytes: [1.5] },
+      { kind: 'bytes', content_type: 'text/plain', bytes: ['1'] },
+      { kind: 'bytes', content_type: 'text/plain', bytes: sparseBytes },
+      { kind: 'bytes', content_type: 'text/plain', bytes: accessorBytes },
+      { kind: 'bytes', content_type: 'text/plain', bytes: extraBytes },
+      { kind: 'bytes', content_type: 'text/plain', bytes: new Uint8Array([1]) },
+      { kind: 'bytes', content_type: 'text/plain', bytes: [1], extra: true },
+      { kind: 'bytes', content_type: 'text/plain', bytes: Object.assign([1], { [Symbol('extra')]: 2 }) },
+    ];
+
+    for (const reply of malformed) {
+      try {
+        decodeNativeBackendReply(reply);
+        expect.unreachable('expected protocol error');
+      } catch (error) {
+        expect(error).toBeInstanceOf(ApiTransportError);
+        expect((error as ApiTransportError).code).toBe('protocol');
+        expect((error as Error).message).toBe('Protocol error');
+        expect(JSON.stringify(error)).not.toContain('CANARY');
+      }
+    }
+    expect(getter).not.toHaveBeenCalled();
+  });
+
   it('differentiates JSON null from no_content and rejects undefined value', () => {
     expect(decodeNativeBackendReply({ kind: 'json', value: null })).toBeNull();
     expect(decodeNativeBackendReply({ kind: 'no_content' })).toBeUndefined();

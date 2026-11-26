@@ -14,6 +14,7 @@ mod backend_origin;
 
 use backend_http::{
     is_accepted_json_media_type, BackendHttpAuth, BackendHttpClient, BackendHttpError,
+    BackendHttpResponse,
 };
 use backend_operation::BackendOperation;
 use backend_origin::BackendOrigin;
@@ -290,7 +291,10 @@ async fn test_accepted_operations_method_body_headers() {
         )
         .await
         .unwrap();
-    assert_eq!(res, Some(serde_json::json!({"status": "ok"})));
+    assert_eq!(
+        res,
+        BackendHttpResponse::Json(serde_json::json!({"status": "ok"}))
+    );
 
     // 2. Login: POST /api/v1/auth/login, no Authorization header, JSON payload with credentials
     let res = client
@@ -304,7 +308,10 @@ async fn test_accepted_operations_method_body_headers() {
         )
         .await
         .unwrap();
-    assert_eq!(res, Some(serde_json::json!({"token": "auth_token_value"})));
+    assert_eq!(
+        res,
+        BackendHttpResponse::Json(serde_json::json!({"token": "auth_token_value"}))
+    );
 
     // 3. Me: protected GET /api/v1/auth/me, Bearer auth, bodyless
     let res = client
@@ -315,7 +322,10 @@ async fn test_accepted_operations_method_body_headers() {
         )
         .await
         .unwrap();
-    assert_eq!(res, Some(serde_json::json!({"user_id": "1234"})));
+    assert_eq!(
+        res,
+        BackendHttpResponse::Json(serde_json::json!({"user_id": "1234"}))
+    );
 
     // 4. Logout: protected POST /api/v1/auth/logout, Bearer auth, bodyless
     let res = client
@@ -326,7 +336,10 @@ async fn test_accepted_operations_method_body_headers() {
         )
         .await
         .unwrap();
-    assert_eq!(res, Some(serde_json::json!({"logged_out": true})));
+    assert_eq!(
+        res,
+        BackendHttpResponse::Json(serde_json::json!({"logged_out": true}))
+    );
 
     // 5. ConceptCatalog: protected GET with query params, Bearer auth, bodyless
     let res = client
@@ -340,7 +353,10 @@ async fn test_accepted_operations_method_body_headers() {
         )
         .await
         .unwrap();
-    assert_eq!(res, Some(serde_json::json!({"items": []})));
+    assert_eq!(
+        res,
+        BackendHttpResponse::Json(serde_json::json!({"items": []}))
+    );
 
     let reqs = server.requests();
     assert_eq!(reqs.len(), 5);
@@ -644,7 +660,10 @@ async fn test_accepted_json_media_types_and_payloads() {
         )
         .await
         .unwrap();
-    assert_eq!(res, Some(serde_json::json!({"key": "val"})));
+    assert_eq!(
+        res,
+        BackendHttpResponse::Json(serde_json::json!({"key": "val"}))
+    );
 
     let res = client
         .execute(
@@ -654,7 +673,10 @@ async fn test_accepted_json_media_types_and_payloads() {
         )
         .await
         .unwrap();
-    assert_eq!(res, Some(serde_json::json!({"active": true})));
+    assert_eq!(
+        res,
+        BackendHttpResponse::Json(serde_json::json!({"active": true}))
+    );
 
     let res = client
         .execute(
@@ -664,7 +686,7 @@ async fn test_accepted_json_media_types_and_payloads() {
         )
         .await
         .unwrap();
-    assert_eq!(res, Some(serde_json::Value::Null));
+    assert_eq!(res, BackendHttpResponse::Json(serde_json::Value::Null));
 
     let res = client
         .execute(
@@ -674,7 +696,7 @@ async fn test_accepted_json_media_types_and_payloads() {
         )
         .await
         .unwrap();
-    assert_eq!(res, None);
+    assert_eq!(res, BackendHttpResponse::NoContent);
 
     let res = client
         .execute(
@@ -684,7 +706,205 @@ async fn test_accepted_json_media_types_and_payloads() {
         )
         .await
         .unwrap();
-    assert_eq!(res, Some(serde_json::json!(12345)));
+    assert_eq!(res, BackendHttpResponse::Json(serde_json::json!(12345)));
+
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn test_document_metadata_and_content_routes_with_bearer_auth() {
+    let document_id = "550e8400-e29b-41d4-a716-446655440000";
+    let pdf = b"%PDF-1.7\x00\xff";
+    let plain = b"binary-safe plain \x00\xff";
+    let markdown = b"# Binary-safe markdown \x00";
+    let server = TestServer::start(vec![
+        synthetic_response(
+            200,
+            "OK",
+            &[("Content-Type", "application/json")],
+            br#"{"id":"550e8400-e29b-41d4-a716-446655440000","media_type":"application/pdf"}"#,
+        ),
+        synthetic_response(200, "OK", &[("Content-Type", "application/pdf")], pdf),
+        synthetic_response(200, "OK", &[("Content-Type", "text/plain")], plain),
+        synthetic_response(200, "OK", &[("Content-Type", "text/markdown")], markdown),
+    ])
+    .await;
+    let client = BackendHttpClient::new().unwrap();
+
+    assert_eq!(
+        client
+            .execute(
+                server.origin(),
+                &BackendOperation::DocumentMetadata { id: document_id },
+                BackendHttpAuth::Bearer(VALID_BEARER),
+            )
+            .await
+            .unwrap(),
+        BackendHttpResponse::Json(serde_json::json!({
+            "id": document_id,
+            "media_type": "application/pdf"
+        }))
+    );
+
+    for (media_type, expected_bytes) in [
+        ("application/pdf", pdf.as_slice()),
+        ("text/plain", plain.as_slice()),
+        ("text/markdown", markdown.as_slice()),
+    ] {
+        let response = client
+            .execute(
+                server.origin(),
+                &BackendOperation::DocumentContent { id: document_id },
+                BackendHttpAuth::Bearer(VALID_BEARER),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response,
+            BackendHttpResponse::Bytes {
+                content_type: media_type,
+                bytes: expected_bytes.to_vec(),
+            }
+        );
+        let debug = format!("{response:?}");
+        assert!(debug.contains("length"));
+        assert!(!debug.contains("binary-safe plain"));
+        assert!(!debug.contains("Binary-safe markdown"));
+    }
+
+    let requests = server.requests();
+    assert_eq!(requests.len(), 4);
+    assert_eq!(requests[0].method, "GET");
+    assert_eq!(
+        requests[0].path_and_query,
+        format!("/api/v1/documents/{document_id}")
+    );
+    assert_eq!(
+        requests[1].path_and_query,
+        format!("/api/v1/documents/{document_id}/content")
+    );
+    for request in &requests {
+        assert_eq!(
+            request.header("authorization"),
+            Some(format!("Bearer {VALID_BEARER}").as_str())
+        );
+        assert!(request.body.is_empty());
+    }
+
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn test_document_content_rejects_unsupported_media_and_oversized_responses() {
+    let mut oversized_chunk = format!("{:x}\r\n", 1_048_577).into_bytes();
+    oversized_chunk.resize(oversized_chunk.len() + 1_048_577, b'\xff');
+    oversized_chunk.extend_from_slice(b"\r\n0\r\n\r\n");
+    let chunked_response = synthetic_response(
+        200,
+        "OK",
+        &[
+            ("Content-Type", "application/pdf"),
+            ("Transfer-Encoding", "chunked"),
+        ],
+        &oversized_chunk,
+    );
+    let server = TestServer::start(vec![
+        synthetic_response(
+            200,
+            "OK",
+            &[("Content-Type", "application/octet-stream")],
+            b"must not be treated as a document",
+        ),
+        synthetic_response(
+            200,
+            "OK",
+            &[("Content-Type", "text/plain; charset=utf-8")],
+            b"accepted media type parameters",
+        ),
+        synthetic_response(204, "No Content", &[], b""),
+        synthetic_response(
+            200,
+            "OK",
+            &[
+                ("Content-Type", "application/pdf"),
+                ("Content-Length", "1048577"),
+            ],
+            b"",
+        ),
+        chunked_response,
+    ])
+    .await;
+    let client = BackendHttpClient::new().unwrap();
+    let operation = BackendOperation::DocumentContent {
+        id: "550e8400-e29b-41d4-a716-446655440000",
+    };
+
+    assert_eq!(
+        client
+            .execute(
+                server.origin(),
+                &operation,
+                BackendHttpAuth::Bearer(VALID_BEARER),
+            )
+            .await,
+        Err(BackendHttpError::Protocol)
+    );
+    assert_eq!(
+        client
+            .execute(
+                server.origin(),
+                &operation,
+                BackendHttpAuth::Bearer(VALID_BEARER),
+            )
+            .await,
+        Ok(BackendHttpResponse::Bytes {
+            content_type: "text/plain",
+            bytes: b"accepted media type parameters".to_vec(),
+        })
+    );
+    for _ in 0..3 {
+        assert_eq!(
+            client
+                .execute(
+                    server.origin(),
+                    &operation,
+                    BackendHttpAuth::Bearer(VALID_BEARER),
+                )
+                .await,
+            Err(BackendHttpError::Protocol)
+        );
+    }
+
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn test_document_backend_errors_are_sanitized() {
+    let canary = "BACKEND_DOCUMENT_ERROR_CANARY";
+    let server = TestServer::start(vec![synthetic_response(
+        500,
+        "Internal Server Error",
+        &[("Content-Type", "text/plain")],
+        canary.as_bytes(),
+    )])
+    .await;
+    let client = BackendHttpClient::new().unwrap();
+
+    let error = client
+        .execute(
+            server.origin(),
+            &BackendOperation::DocumentContent {
+                id: "550e8400-e29b-41d4-a716-446655440000",
+            },
+            BackendHttpAuth::Bearer(VALID_BEARER),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error, BackendHttpError::HttpStatus(500));
+    assert!(!error.to_string().contains(canary));
+    assert!(!format!("{error:?}").contains(canary));
+    assert!(std::error::Error::source(&error).is_none());
+    assert!(server.requests()[0].body.is_empty());
 
     server.shutdown().await;
 }
@@ -877,7 +1097,10 @@ async fn test_encoding_and_oversized_bodies() {
         )
         .await
         .unwrap();
-    assert_eq!(res, Some(serde_json::json!({"ok": true})));
+    assert_eq!(
+        res,
+        BackendHttpResponse::Json(serde_json::json!({"ok": true}))
+    );
 
     // 3. Oversized declared rejected before read
     let res = client
@@ -896,9 +1119,14 @@ async fn test_encoding_and_oversized_bodies() {
             BackendHttpAuth::None,
         )
         .await
-        .unwrap()
         .unwrap();
-    assert_eq!(exact_limit.as_str().unwrap().len(), 1_048_574);
+    assert_eq!(
+        match exact_limit {
+            BackendHttpResponse::Json(value) => value.as_str().unwrap().len(),
+            _ => panic!("expected JSON response"),
+        },
+        1_048_574
+    );
 
     // One extra byte of otherwise valid JSON must be rejected.
     let res = client

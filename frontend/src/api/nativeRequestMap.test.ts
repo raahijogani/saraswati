@@ -53,7 +53,7 @@ describe('mapNativeBackendRequest', () => {
     }));
   });
 
-  it('maps all ten supported operations with canonical paths and options', () => {
+  it('maps all twelve supported operations with canonical paths and options', () => {
     // 1. Health (GET default, explicit auth 'none')
     expect(mapNativeBackendRequest('/health', { auth: 'none' })).toEqual({
       operation: { kind: 'health' },
@@ -95,6 +95,33 @@ describe('mapNativeBackendRequest', () => {
 
     // 10. Lesson Plan Subgraph
     expect(mapNativeBackendRequest(`/api/v1/lesson-plans/${VALID_PLAN_ID}/subgraph`)).toEqual({ operation: { kind: 'lesson_plan_subgraph', id: VALID_PLAN_ID }, auth: 'required' });
+
+    // 11-12. Document metadata and content
+    expect(mapNativeBackendRequest(`/api/v1/documents/${VALID_ID}`)).toEqual({
+      operation: { kind: 'document_metadata', id: VALID_ID },
+      auth: 'required',
+    });
+    expect(mapNativeBackendRequest(`/api/v1/documents/${VALID_ID}/content`)).toEqual({
+      operation: { kind: 'document_content', id: VALID_ID },
+      auth: 'required',
+    });
+  });
+
+  it('requires canonical document routes, GET, and bearer authentication', () => {
+    for (const [path, options] of [
+      [`/api/v1/documents/${VALID_ID}`, { method: 'POST' }],
+      [`/api/v1/documents/${VALID_ID}`, { auth: 'none' }],
+      [`/api/v1/documents/${VALID_ID}`, { body: {} }],
+      [`/api/v1/documents/${VALID_ID}?unexpected=1`, undefined],
+      [`/api/v1/documents/${VALID_ID}/content?unexpected=1`, undefined],
+      [`/api/v1/documents/${VALID_ID.toUpperCase()}`, undefined],
+      [`/api/v1/documents/${VALID_ID.toUpperCase()}/content`, undefined],
+      [`/api/v1/documents/${VALID_ID}/content/extra`, undefined],
+      [`/api/v1/documents/${VALID_ID}/`, undefined],
+      ['/api/v1/documents/not-a-uuid', undefined],
+    ] as const) {
+      expectConfigError(() => mapNativeBackendRequest(path, options));
+    }
   });
 
   it('handles query parameters, omissions, strictly enforces wire order, and bounds limits', () => {
@@ -189,6 +216,8 @@ describe('mapNativeBackendRequest', () => {
       '/api/v1/graph/concepts%20',
       '//health',
       '/api/v1/graph/concepts/',
+      '/api/v1/documents',
+      '/api/v1/documents/',
       `/api/v1/graph/concepts/${VALID_ID}/`,
       `/api/v1/lesson-plans/${VALID_PLAN_ID}`,
       '/api/v1/graph/concepts/NOT-A-UUID',

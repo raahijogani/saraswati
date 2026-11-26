@@ -49,6 +49,14 @@ export type ProtectedNativeOperation =
       id: string;
       max_nodes?: number;
       max_edges?: number;
+    }
+  | {
+      kind: 'document_metadata';
+      id: string;
+    }
+  | {
+      kind: 'document_content';
+      id: string;
     };
 
 export type NativeOperation =
@@ -441,6 +449,33 @@ function mapRequest(path: string, options: unknown): NativeRequestPlan {
     }
 
     throw new ApiTransportError('configuration');
+  }
+
+  if (pathname.startsWith('/api/v1/documents/')) {
+    if (effectiveMethod !== 'GET' || effectiveAuth !== 'required' || parsedBody !== undefined) {
+      throw new ApiTransportError('configuration');
+    }
+    const remainder = pathname.slice('/api/v1/documents/'.length);
+    const slashIdx = remainder.indexOf('/');
+    if (slashIdx === -1) {
+      if (search !== undefined) {
+        throw new ApiTransportError('configuration');
+      }
+      const id = parseUuid(remainder);
+      return {
+        operation: { kind: 'document_metadata', id },
+        auth: 'required',
+      };
+    }
+
+    const id = parseUuid(remainder.slice(0, slashIdx));
+    if (remainder.slice(slashIdx + 1) !== 'content' || search !== undefined) {
+      throw new ApiTransportError('configuration');
+    }
+    return {
+      operation: { kind: 'document_content', id },
+      auth: 'required',
+    };
   }
 
   throw new ApiTransportError('configuration');

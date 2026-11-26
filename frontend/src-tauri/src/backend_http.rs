@@ -41,6 +41,55 @@ pub(crate) enum BackendHttpError {
     HttpStatus(u16),
 }
 
+/// Successful backend payload. Binary document bytes remain distinct from JSON.
+pub(crate) enum BackendHttpResponse {
+    Json(serde_json::Value),
+    Bytes {
+        content_type: &'static str,
+        bytes: Vec<u8>,
+    },
+    NoContent,
+}
+
+impl std::fmt::Debug for BackendHttpResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Json(value) => f.debug_tuple("Json").field(value).finish(),
+            Self::Bytes {
+                content_type,
+                bytes,
+            } => f
+                .debug_struct("Bytes")
+                .field("content_type", content_type)
+                .field("length", &bytes.len())
+                .finish(),
+            Self::NoContent => f.write_str("NoContent"),
+        }
+    }
+}
+
+impl PartialEq for BackendHttpResponse {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Json(left), Self::Json(right)) => left == right,
+            (
+                Self::Bytes {
+                    content_type: left_type,
+                    bytes: left_bytes,
+                },
+                Self::Bytes {
+                    content_type: right_type,
+                    bytes: right_bytes,
+                },
+            ) => left_type == right_type && left_bytes == right_bytes,
+            (Self::NoContent, Self::NoContent) => true,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for BackendHttpResponse {}
+
 impl std::fmt::Display for BackendHttpError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -150,13 +199,14 @@ impl BackendHttpClient {
         origin: &BackendOrigin,
         operation: &BackendOperation<'_>,
         auth: BackendHttpAuth<'_>,
-    ) -> Result<Option<serde_json::Value>, BackendHttpError> {
+    ) -> Result<BackendHttpResponse, BackendHttpError> {
         // Recompute typed operation route
         let route = operation
             .route()
             .map_err(|_| BackendHttpError::InvalidRequest)?;
 
         let is_login_op = matches!(operation, BackendOperation::Login);
+        let is_document_content = matches!(operation, BackendOperation::DocumentContent { .. });
         let bearer_required = route.bearer_required();
 
         // Validate auth strictly according to operation policy
@@ -260,12 +310,16 @@ impl BackendHttpClient {
             return Err(BackendHttpError::HttpStatus(status.as_u16()));
         }
 
-        // 204 -> None without reading body
+        // 204 -> no content without reading body
         if status == reqwest::StatusCode::NO_CONTENT {
-            return Ok(None);
+            return if is_document_content {
+                Err(BackendHttpError::Protocol)
+            } else {
+                Ok(BackendHttpResponse::NoContent)
+            };
         }
 
-        // Validate accepted JSON media type
+        // Validate the operation-specific media type before reading any body.
         let content_type_headers: Vec<_> = response
             .headers()
             .get_all(reqwest::header::CONTENT_TYPE)
@@ -277,9 +331,17 @@ impl BackendHttpClient {
         let content_type_str = content_type_headers[0]
             .to_str()
             .map_err(|_| BackendHttpError::Protocol)?;
-        if !is_accepted_json_media_type(content_type_str) {
-            return Err(BackendHttpError::Protocol);
-        }
+        let document_content_type = if is_document_content {
+            Some(
+                accepted_document_content_type(content_type_str)
+                    .ok_or(BackendHttpError::Protocol)?,
+            )
+        } else {
+            if !is_accepted_json_media_type(content_type_str) {
+                return Err(BackendHttpError::Protocol);
+            }
+            None
+        };
 
         // Reject non-identity Content-Encoding
         for enc in response
@@ -316,11 +378,18 @@ impl BackendHttpClient {
             body.extend_from_slice(&chunk);
         }
 
+        if let Some(content_type) = document_content_type {
+            return Ok(BackendHttpResponse::Bytes {
+                content_type,
+                bytes: body,
+            });
+        }
+
         // Parse from exact bounded bytes with serde_json::from_slice (keep recursion bound)
         let value: serde_json::Value =
             serde_json::from_slice(&body).map_err(|_| BackendHttpError::Protocol)?;
 
-        Ok(Some(value))
+        Ok(BackendHttpResponse::Json(value))
     }
 }
 
@@ -422,6 +491,25 @@ pub(crate) fn is_accepted_json_media_type(header_val: &str) -> bool {
         return false;
     };
     is_http_token(prefix)
+}
+
+fn accepted_document_content_type(header_val: &str) -> Option<&'static str> {
+    let media_type = header_val
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim_matches([' ', '\t']);
+    [
+        ("application/pdf", "application/pdf"),
+        ("text/plain", "text/plain"),
+        ("text/markdown", "text/markdown"),
+    ]
+    .into_iter()
+    .find_map(|(accepted, canonical)| {
+        media_type
+            .eq_ignore_ascii_case(accepted)
+            .then_some(canonical)
+    })
 }
 
 fn parse_retry_after(headers: &reqwest::header::HeaderMap) -> Option<u16> {

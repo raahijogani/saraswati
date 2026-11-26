@@ -137,6 +137,12 @@ pub(crate) enum BackendOperation<'a> {
         max_nodes: Option<u16>,
         max_edges: Option<u16>,
     },
+    DocumentMetadata {
+        id: &'a str,
+    },
+    DocumentContent {
+        id: &'a str,
+    },
 }
 
 fn is_canonical_uuid(id: &str) -> bool {
@@ -319,6 +325,22 @@ impl<'a> BackendOperation<'a> {
                 append_bounded_num(&mut path, &mut has_query, "max_edges", max_edges, 1, 2000)?;
                 (BackendMethod::Get, path, true)
             }
+            Self::DocumentMetadata { id } => {
+                if !is_canonical_uuid(id) {
+                    return Err(InvalidBackendOperation);
+                }
+                (BackendMethod::Get, format!("/api/v1/documents/{id}"), true)
+            }
+            Self::DocumentContent { id } => {
+                if !is_canonical_uuid(id) {
+                    return Err(InvalidBackendOperation);
+                }
+                (
+                    BackendMethod::Get,
+                    format!("/api/v1/documents/{id}/content"),
+                    true,
+                )
+            }
         };
 
         Ok(BackendRoute {
@@ -337,7 +359,7 @@ mod tests {
     const VALID_CURSOR: &str = "v1.AAAAAAAAAAAAAAAAAAAAAA";
 
     #[test]
-    fn test_all_nine_operation_variants_policy() {
+    fn test_operation_variants_policy() {
         let cases: [(BackendOperation, BackendMethod, &str, bool); 9] = [
             (
                 BackendOperation::Health,
@@ -411,6 +433,22 @@ mod tests {
             assert_eq!(route.bearer_required(), expected_bearer);
             assert!(route.path_and_query().starts_with('/'));
             assert!(!route.path_and_query().starts_with("//"));
+        }
+
+        for (operation, expected_path) in [
+            (
+                BackendOperation::DocumentMetadata { id: VALID_UUID },
+                "/api/v1/documents/550e8400-e29b-41d4-a716-446655440000",
+            ),
+            (
+                BackendOperation::DocumentContent { id: VALID_UUID },
+                "/api/v1/documents/550e8400-e29b-41d4-a716-446655440000/content",
+            ),
+        ] {
+            let route = operation.route().expect("valid document route");
+            assert_eq!(route.method(), BackendMethod::Get);
+            assert_eq!(route.path_and_query(), expected_path);
+            assert!(route.bearer_required());
         }
 
         assert_eq!(BackendMethod::Get.as_str(), "GET");
@@ -567,6 +605,14 @@ mod tests {
                     max_edges: None,
                 }
                 .route(),
+                Err(InvalidBackendOperation)
+            );
+            assert_eq!(
+                BackendOperation::DocumentMetadata { id }.route(),
+                Err(InvalidBackendOperation)
+            );
+            assert_eq!(
+                BackendOperation::DocumentContent { id }.route(),
                 Err(InvalidBackendOperation)
             );
         }
