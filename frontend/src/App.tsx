@@ -8,6 +8,7 @@ import { ConceptGraphWorkspace } from "./graph/ConceptGraphWorkspace";
 import { LessonPlanCatalogPanel } from "./lessonPlans/LessonPlanCatalogPanel";
 import { LessonPlanGraphPanel } from "./lessonPlans/LessonPlanGraphPanel";
 import { TeachingAssessmentPanel } from "./teaching/TeachingAssessmentPanel";
+import { LearningStatusPanel } from "./teaching/LearningStatusPanel";
 import {
   MAX_DOCUMENT_BYTES,
   normalizeDocumentMediaType,
@@ -209,6 +210,10 @@ export default function App(): JSX.Element {
     signedInBackend !== null && selectedPlanSnapshot?.generation === backendGeneration
       ? selectedPlanSnapshot.planId
       : null;
+  const selectedPlanGeneration = useMemo(
+    () => Symbol(),
+    [backendGeneration, selectedPlanId],
+  );
 
   const [centerViewSnapshot, setCenterViewSnapshot] = useState<CenterViewSnapshot | null>(null);
 
@@ -411,6 +416,10 @@ export default function App(): JSX.Element {
               className="min-h-0 flex-1 overflow-y-auto p-4 focus:outline-none focus:ring-1 focus:ring-accent"
             >
               <div data-layout-slot="teaching">
+                <LearningStatusPanel
+                  planId={selectedPlanId}
+                  generation={selectedPlanGeneration}
+                />
                 <TeachingAssessmentPanel
                   key={selectedPlanId}
                   planId={selectedPlanId}
