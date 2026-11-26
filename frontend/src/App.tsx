@@ -9,6 +9,7 @@ import { LessonPlanCatalogPanel } from "./lessonPlans/LessonPlanCatalogPanel";
 import { LessonPlanGraphPanel } from "./lessonPlans/LessonPlanGraphPanel";
 import { TeachingAssessmentPanel } from "./teaching/TeachingAssessmentPanel";
 import { LearningStatusPanel } from "./teaching/LearningStatusPanel";
+import { ArtifactReferencePanel } from "./artifacts/ArtifactReferencePanel";
 import {
   MAX_DOCUMENT_BYTES,
   normalizeDocumentMediaType,
@@ -425,6 +426,10 @@ export default function App(): JSX.Element {
                   planId={selectedPlanId}
                   lessonState={{ planId: selectedPlanId, status: "unavailable" }}
                   assessmentState={{ planId: selectedPlanId, status: "unavailable" }}
+                />
+                <ArtifactReferencePanel
+                  generation={selectedPlanGeneration}
+                  references={[]}
                 />
               </div>
             </section>
