@@ -173,6 +173,15 @@ def test_unconfigured_or_missing_executable_returns_truthful_failed_outcome():
         assert outcome.media is None
 
 
+@pytest.mark.parametrize(
+    "executable",
+    ["manim\x00unexpected", "manim\nunexpected", "x" * 4_097],
+)
+def test_invalid_executable_configuration_is_rejected(executable: str):
+    with pytest.raises(ValueError, match="Invalid Manim renderer configuration"):
+        ManimRenderer(executable)
+
+
 def test_success_checks_bounded_mp4_and_returns_digest_and_opaque_key():
     runner = FakeRunner(output=_valid_mp4())
     outcome = asyncio.run(_renderer(runner).render(_request()))

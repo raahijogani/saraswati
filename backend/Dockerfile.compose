@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.12-slim-bookworm AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
@@ -28,3 +28,33 @@ USER appuser
 EXPOSE 8000
 
 CMD ["uvicorn", "saraswati_api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers", "--no-access-log"]
+
+FROM runtime AS manim-runtime
+
+USER root
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        build-essential \
+        ffmpeg \
+        fonts-dejavu-core \
+        libcairo2 \
+        libcairo2-dev \
+        libpango-1.0-0 \
+        libpangocairo-1.0-0 \
+        libpango1.0-dev \
+        pkg-config && \
+    python -m venv /opt/saraswati-manim && \
+    /opt/saraswati-manim/bin/pip install --no-cache-dir "manim==0.19.0" && \
+    apt-get purge -y --auto-remove \
+        build-essential \
+        libcairo2-dev \
+        libpango1.0-dev \
+        pkg-config && \
+    rm -rf /var/lib/apt/lists/*
+
+ENV SARASWATI_MANIM_EXECUTABLE=/opt/saraswati-manim/bin/manim
+
+USER appuser
+
+FROM runtime AS default

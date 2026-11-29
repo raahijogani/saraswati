@@ -348,7 +348,7 @@ class ManimRenderer:
             or "\x00" in configured
             or any(ord(char) < 32 or ord(char) == 127 for char in configured)
         ):
-            configured = None
+            raise ValueError("Invalid Manim renderer configuration") from None
         if runner is not None and not callable(runner):
             raise ValueError("Invalid Manim renderer configuration") from None
         self.executable = configured

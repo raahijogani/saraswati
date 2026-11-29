@@ -48,7 +48,7 @@ The local Docker Compose setup (`compose.yaml` at repository root) defines a res
 - **Ordering**: Runs only after `db` reports `service_healthy`. The API service strictly depends on `migration` completing with `service_completed_successfully`.
 
 ### 3. Backend API (`api`)
-- **Base image**: Built from `backend/Dockerfile.compose` (`python:3.12-slim`).
+- **Base image**: Built from `backend/Dockerfile.compose` (`python:3.12-slim-bookworm`).
 - **Security**: Runs as unprivileged non-root user `appuser` (UID 10001).
 - **Port binding**: Defaults to `127.0.0.1:8000` to prevent unintended exposure to the local area network. Can be customized via `API_BIND_IP` and `API_PORT`.
 - **Private document storage**: Uploaded document files are stored in a dedicated named volume (`document_data`) mounted at `/var/lib/saraswati/documents` (configurable via `SARASWATI_DOCUMENT_STORAGE_ROOT`).
@@ -71,6 +71,7 @@ cp .env.example .env
 | `POSTGRES_DB` | `saraswati` | Default PostgreSQL database name. |
 | `DATABASE_URL` | `postgresql+psycopg://saraswati:saraswati@db:5432/saraswati` | Connection URL used by API and Alembic. |
 | `SARASWATI_IMAGE` | `saraswati-api:local` | Configurable Docker image tag for API and migration services. |
+| `SARASWATI_DOCKER_TARGET` | `default` | Compose build target. `manim-runtime` is an explicit opt-in image with pinned Manim CE 0.19.0; the default image has no Manim runtime or executable setting. |
 | `API_BIND_IP` | `127.0.0.1` | Host interface IP for the API service. |
 | `API_PORT` | `8000` | Host port mapped to API container port 8000. |
 | `SARASWATI_ALLOWED_ORIGINS` | `'["http://localhost:5173"]'` | JSON array string of permitted CORS origins. |
@@ -80,13 +81,48 @@ cp .env.example .env
 | `SARASWATI_ENABLE_LOCAL_PLANNING_EXECUTOR` | `0` | Set to `1` only for the bounded local deterministic planning smoke path; it does not enable provider-backed or source-grounded AI generation. |
 | `SARASWATI_ENABLE_AI_PLANNING_EXECUTOR` | `0` | Set to `1` to enable provider-backed planning. Requires the `SARASWATI_AI_*` settings below and uses sanitized, bounded JSON validation. |
 | `SARASWATI_ENABLE_AI_TEACHING_EXECUTOR` | `0` | Set to `1` to enable grounded teaching/assessment sessions. Requires AI planning plus approved owner-scoped document evidence; pauses when evidence is unavailable. |
-| `SARASWATI_ENABLE_AI_ARTIFACT_EXECUTOR` | `0` | Set to `1` to enable validated declarative plot/diagram artifacts from grounded teaching turns. Requires AI teaching; Manim animation remains unavailable unless a bounded renderer is configured. |
-| `SARASWATI_MANIM_EXECUTABLE` | unset | Optional executable path/name for bounded graph animation rendering. Used only when AI artifact generation is enabled; the API image does not install Manim, so configure an executable available inside that container. |
+| `SARASWATI_ENABLE_AI_ARTIFACT_EXECUTOR` | `0` | Set to `1` to enable validated declarative plot/diagram artifacts from grounded teaching turns. Requires AI teaching; animation rendering is unavailable in the default image. |
 | `SARASWATI_AI_BASE_URL` | unset | OpenAI-compatible provider base URL, such as a private local ninfer endpoint; never expose credentials in the repository. |
 | `SARASWATI_AI_MODEL` | unset | Provider model identifier. |
 | `SARASWATI_AI_API_KEY` | unset | Optional provider credential; pass through deployment secrets only. |
 | `SARASWATI_AI_TIMEOUT_SECONDS` | `30` | Maximum provider request timeout. |
 | `SARASWATI_AI_MAX_RETRIES` | `2` | Bounded provider retry count. |
+
+### Opt-in Manim image and renderer smoke
+
+The normal Compose target is `default`; it does not install Manim, does not set
+`SARASWATI_MANIM_EXECUTABLE`, and keeps animation rendering truthfully
+unavailable. To build and run the opt-in image, use a distinct image tag and
+select the target on every Compose build/up command:
+
+```bash
+SARASWATI_DOCKER_TARGET=manim-runtime SARASWATI_IMAGE=saraswati-api:manim \
+  docker compose up -d --build
+```
+
+This target pins Manim Community Edition to `0.19.0`, installs its rendering
+runtime (FFmpeg, fonts, Cairo and Pango libraries), and configures the executable
+inside the image. It runs as the same non-root `appuser`; requests cannot supply
+an executable or scene source. The build downloads pinned Manim from PyPI and
+system packages from Debian Bookworm repositories. It adds a substantial
+footprint (the renderer and native/media dependencies are expected to add
+hundreds of MB); there are no runtime code downloads. Build and select the image
+only where that disk, build-network, and package-install cost is acceptable.
+
+Run the real, network-disabled renderer smoke against the image tag:
+
+```bash
+SARASWATI_IMAGE=saraswati-api:manim bash deploy/test-manim-renderer.sh
+```
+
+The smoke invokes only the fixed graph template with a synthetic validated
+request, under Docker limits of 2 CPUs, 2 GiB memory, and 128 processes. It
+requires a completed MP4 with digest, byte-size, resolution, frame-rate, frame
+count, and duration metadata. When the selected image does not contain the
+opt-in executable setting, the script prints `SKIP` and does not claim to render.
+The API renderer itself remains additionally bounded by validated scene/resource
+limits and a subprocess timeout. Enabling animation through the API still
+requires the artifact executor and its normal provider/teaching configuration.
 
 ### Security & Integration Rules
 

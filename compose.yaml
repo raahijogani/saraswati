@@ -19,6 +19,7 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile.compose
+      target: ${SARASWATI_DOCKER_TARGET:-default}
     image: ${SARASWATI_IMAGE:-saraswati-api:local}
     working_dir: /app/db
     command: ["alembic", "upgrade", "head"]
@@ -33,6 +34,7 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile.compose
+      target: ${SARASWATI_DOCKER_TARGET:-default}
     image: ${SARASWATI_IMAGE:-saraswati-api:local}
     restart: unless-stopped
     environment:
@@ -44,7 +46,6 @@ services:
       SARASWATI_ENABLE_AI_PLANNING_EXECUTOR: '${SARASWATI_ENABLE_AI_PLANNING_EXECUTOR:-0}'
       SARASWATI_ENABLE_AI_TEACHING_EXECUTOR: '${SARASWATI_ENABLE_AI_TEACHING_EXECUTOR:-0}'
       SARASWATI_ENABLE_AI_ARTIFACT_EXECUTOR: '${SARASWATI_ENABLE_AI_ARTIFACT_EXECUTOR:-0}'
-      SARASWATI_MANIM_EXECUTABLE: '${SARASWATI_MANIM_EXECUTABLE-}'
       SARASWATI_AI_BASE_URL: '${SARASWATI_AI_BASE_URL-}'
       SARASWATI_AI_MODEL: '${SARASWATI_AI_MODEL-}'
       SARASWATI_AI_API_KEY: '${SARASWATI_AI_API_KEY-}'

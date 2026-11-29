@@ -95,10 +95,11 @@ start owner-scoped grounded teaching sessions, validate provider teaching turns,
 evaluate bounded quizzes, and persist learner observations. With
 `SARASWATI_ENABLE_AI_ARTIFACT_EXECUTOR=1`, a grounded turn can produce a validated
 plot/diagram artifact using the validated declarative format. Optional bounded
-graph animation rendering is available only when `SARASWATI_MANIM_EXECUTABLE`
-names an executable inside the API container. The default image does not install
-Manim and leaves animation rendering unavailable. Source-grounded web retrieval
-remains a follow-up slice.
+graph animation rendering is available only in the explicit `manim-runtime`
+Compose image target; the default image does not install Manim and leaves
+animation rendering unavailable. See `deploy/README.md` for the opt-in build and
+real-render smoke commands. Source-grounded web retrieval remains a follow-up
+slice.
 
 Verification includes host DOM tests with fake network responses, a same-origin
 browser smoke test with mocked responses, native HTTP client loopback test suites,

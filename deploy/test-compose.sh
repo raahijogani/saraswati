@@ -66,6 +66,7 @@ export POSTGRES_DB="saraswati"
 export DATABASE_URL="postgresql+psycopg://saraswati:saraswati@db:5432/saraswati"
 export API_PORT=0
 export API_BIND_IP="127.0.0.1"
+export SARASWATI_DOCKER_TARGET="default"
 export SARASWATI_AUTH_SESSION_TTL_SECONDS="604800"
 export SARASWATI_AUTH_BOOTSTRAP_TOKEN=""
 export COMPOSE_PROFILES=""
@@ -245,6 +246,7 @@ except Exception as exc:
 echo "==> Verifying auth environment variables inside the 'api' container..."
 compose exec -T api python3 -c '
 import os
+import shutil
 import sys
 
 expected_ttl = "604800"
@@ -252,12 +254,18 @@ expected_bootstrap = ""
 
 actual_ttl = os.environ.get("SARASWATI_AUTH_SESSION_TTL_SECONDS")
 actual_bootstrap = os.environ.get("SARASWATI_AUTH_BOOTSTRAP_TOKEN")
+manim_executable = os.environ.get("SARASWATI_MANIM_EXECUTABLE")
 
-if actual_ttl != expected_ttl or actual_bootstrap != expected_bootstrap:
-    print("ERROR: Authentication environment variables mismatch.", file=sys.stderr)
+if (
+    actual_ttl != expected_ttl
+    or actual_bootstrap != expected_bootstrap
+    or manim_executable is not None
+    or shutil.which("manim") is not None
+):
+    print("ERROR: Authentication or default renderer configuration mismatch.", file=sys.stderr)
     sys.exit(1)
 
-print("SUCCESS: Authentication environment variables verified.")
+print("SUCCESS: Authentication and default renderer-disabled configuration verified.")
 '
 
 # -----------------------------------------------------------------------------
