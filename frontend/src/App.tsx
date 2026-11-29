@@ -10,6 +10,8 @@ import { LessonPlanGraphPanel } from "./lessonPlans/LessonPlanGraphPanel";
 import { TeachingAssessmentPanel } from "./teaching/TeachingAssessmentPanel";
 import { LearningStatusPanel } from "./teaching/LearningStatusPanel";
 import { ArtifactReferencePanel } from "./artifacts/ArtifactReferencePanel";
+import type { ArtifactReference } from "./artifacts/ArtifactReferencePanel";
+import { mapArtifactMetadataToReference } from "./api/artifacts";
 import {
   MAX_DOCUMENT_BYTES,
   normalizeDocumentMediaType,
@@ -42,6 +44,11 @@ type PlanningState =
 interface ScopedState<T> {
   readonly generation: symbol;
   readonly value: T;
+}
+
+interface ArtifactReferenceSnapshot {
+  readonly generation: symbol;
+  readonly references: readonly ArtifactReference[];
 }
 
 function documentMediaType(file: File): DocumentMediaType {
@@ -215,6 +222,98 @@ export default function App(): JSX.Element {
     () => Symbol(),
     [backendGeneration, selectedPlanId],
   );
+  const selectedPlanGenerationRef = useRef(selectedPlanGeneration);
+  selectedPlanGenerationRef.current = selectedPlanGeneration;
+  const [artifactReferenceSnapshot, setArtifactReferenceSnapshot] =
+    useState<ArtifactReferenceSnapshot | null>(null);
+  const activeArtifactRef = useRef<{
+    readonly generation: symbol;
+    readonly controller: AbortController;
+  } | null>(null);
+  const artifactReferences =
+    artifactReferenceSnapshot?.generation === selectedPlanGeneration
+      ? artifactReferenceSnapshot.references
+      : [];
+
+  useEffect(() => {
+    activeArtifactRef.current?.controller.abort();
+    activeArtifactRef.current = null;
+    setArtifactReferenceSnapshot({
+      generation: selectedPlanGeneration,
+      references: [],
+    });
+
+    if (
+      signedInBackend === null ||
+      selectedPlanId === null ||
+      signedInBackend.artifactApi === undefined
+    ) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const generation = selectedPlanGeneration;
+    activeArtifactRef.current = { generation, controller };
+    const isCurrent = () =>
+      activeArtifactRef.current?.generation === generation &&
+      selectedPlanGenerationRef.current === generation &&
+      !controller.signal.aborted;
+
+    void signedInBackend.artifactApi
+      .listArtifacts({ limit: 24, lessonPlanId: selectedPlanId }, controller.signal)
+      .then(async (page) => {
+        if (!isCurrent()) return;
+        const references: ArtifactReference[] = [];
+        for (let index = 0; index < page.items.length; index += 1) {
+          if (!isCurrent()) return;
+          const item = page.items[index];
+          const mapped = mapArtifactMetadataToReference(item, generation, index);
+          if (mapped === null) continue;
+          if (mapped.kind === 'document') {
+            let content: Uint8Array | undefined;
+            if (signedInBackend.documentApi !== undefined) {
+              try {
+                const document = await signedInBackend.documentApi.readDocumentContent(
+                  item.artifact_id,
+                  controller.signal,
+                );
+                if (
+                  document.contentType === item.media_type
+                ) {
+                  content = document.bytes;
+                }
+              } catch {
+                content = undefined;
+              }
+            }
+            if (!isCurrent()) return;
+            references.push({
+              ...mapped,
+              ...(content === undefined ? {} : { content }),
+            });
+          } else {
+            references.push(mapped);
+          }
+        }
+        if (isCurrent()) {
+          activeArtifactRef.current = null;
+          setArtifactReferenceSnapshot({ generation, references });
+        }
+      })
+      .catch(() => {
+        if (isCurrent()) {
+          activeArtifactRef.current = null;
+          setArtifactReferenceSnapshot({ generation, references: [] });
+        }
+      });
+
+    return () => {
+      if (activeArtifactRef.current?.generation === generation) {
+        controller.abort();
+        activeArtifactRef.current = null;
+      }
+    };
+  }, [selectedPlanId, selectedPlanGeneration, signedInBackend]);
 
   const [centerViewSnapshot, setCenterViewSnapshot] = useState<CenterViewSnapshot | null>(null);
 
@@ -429,7 +528,7 @@ export default function App(): JSX.Element {
                 />
                 <ArtifactReferencePanel
                   generation={selectedPlanGeneration}
-                  references={[]}
+                  references={artifactReferences}
                 />
               </div>
             </section>

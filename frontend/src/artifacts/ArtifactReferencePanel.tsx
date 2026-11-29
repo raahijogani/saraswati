@@ -1,7 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { SafePlotRenderer, isSafeUrl, type SafePlotPayload } from './SafePlotRenderer';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_REFERENCES = 24;
 const MAX_TEXT = 128_000;
 
@@ -25,7 +24,7 @@ export interface ArtifactReferencePanelProps {
 }
 
 function safeReference(reference: ArtifactReference, generation: symbol): boolean {
-  if (reference.generation !== generation || !UUID.test(reference.id)) return false;
+  if (reference.generation !== generation || reference.id.length < 1 || reference.id.length > 128) return false;
   if (reference.title.length < 1 || reference.title.length > 256) return false;
   if (reference.url !== undefined && !isSafeUrl(reference.url)) return false;
   if (reference.kind === 'document') {
@@ -52,6 +51,9 @@ export function ArtifactReferencePanel({ generation, references, onClose }: Arti
   );
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [split, setSplit] = useState(false);
+  useEffect(() => {
+    setSelectedId(null);
+  }, [generation]);
   const selected = safeReferences.find((reference) => reference.id === selectedId) ?? null;
   const text = selected?.kind === 'document' ? documentText(selected) : null;
 

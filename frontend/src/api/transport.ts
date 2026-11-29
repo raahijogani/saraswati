@@ -554,7 +554,12 @@ export function createApiTransport(options: CreateApiTransportOptions): ApiTrans
         }
         const mediaType = contentType.split(';')[0].trim().toLowerCase();
         const isJson = mediaType === 'application/json' || JSON_MEDIA_TYPE.test(mediaType);
-        if (!isJson) {
+        const isDocumentContent =
+          /^\/api\/v1\/documents\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/content$/.test(path) &&
+          (mediaType === 'application/pdf' ||
+            mediaType === 'text/plain' ||
+            mediaType === 'text/markdown');
+        if (!isJson && !isDocumentContent) {
           safeCancelBody(response);
           throw new ApiTransportError('protocol');
         }
@@ -615,6 +620,12 @@ export function createApiTransport(options: CreateApiTransportOptions): ApiTrans
         }
 
         const populated = buffer.subarray(0, totalBytes);
+        if (isDocumentContent) {
+          return {
+            content_type: mediaType,
+            bytes: new Uint8Array(populated),
+          };
+        }
         let text: string;
         try {
           const decoder = new TextDecoder('utf-8', { fatal: true });

@@ -16,6 +16,10 @@ export interface UploadDocumentInput {
 
 export interface DocumentApi {
   uploadDocument(input: UploadDocumentInput, signal?: AbortSignal): Promise<DocumentMetadata>;
+  readDocumentContent(documentId: string, signal?: AbortSignal): Promise<{
+    readonly contentType: DocumentMediaType;
+    readonly bytes: Uint8Array;
+  }>;
 }
 
 export const MAX_DOCUMENT_BYTES = 1_048_576;
@@ -202,6 +206,44 @@ export function createDocumentApi(transport: ApiTransport): DocumentApi {
         requestOptions,
       );
       return validateMetadata(raw, { displayName, mediaType, bytes });
+    },
+    async readDocumentContent(documentId, signal) {
+      if (typeof documentId !== 'string' || !UUID_REGEX.test(documentId)) {
+        throw new ApiTransportError('configuration');
+      }
+      const requestOptions: ApiRequestOptions = {
+        method: 'GET',
+        auth: 'required',
+      };
+      if (signal !== undefined) requestOptions.signal = signal;
+      const raw = await request(`/api/v1/documents/${documentId}/content`, requestOptions);
+      if (!isRecord(raw)) throw new ApiTransportError('protocol');
+      const keys = Reflect.ownKeys(raw);
+      if (
+        keys.length !== 2 ||
+        !keys.includes('content_type') ||
+        !keys.includes('bytes')
+      ) {
+        throw new ApiTransportError('protocol');
+      }
+      const contentType = raw.content_type;
+      const bytes = raw.bytes;
+      if (
+        (contentType !== 'application/pdf' &&
+          contentType !== 'text/plain' &&
+          contentType !== 'text/markdown') ||
+        !isUint8Array(bytes)
+      ) {
+        throw new ApiTransportError('protocol');
+      }
+      const byteLength = typedArrayByteLength.call(bytes);
+      if (!Number.isSafeInteger(byteLength) || byteLength < 1 || byteLength > MAX_DOCUMENT_BYTES) {
+        throw new ApiTransportError('protocol');
+      }
+      return {
+        contentType,
+        bytes: new Uint8Array(bytes),
+      };
     },
   };
 }

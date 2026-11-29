@@ -206,8 +206,8 @@ describe('App lesson-plan graph connection', () => {
       fireEvent.click(planItem);
     });
 
-    // Zero additional fetch just after selection!
-    expect(fetcher).toHaveBeenCalledTimes(3);
+    // Selecting a plan loads generation-scoped artifact metadata.
+    expect(fetcher).toHaveBeenCalledTimes(4);
     expect(screen.getByText('Lesson plan selected')).toBeInTheDocument();
 
     // Selecting a plan replaces the concept-graph layout with the learning workspace.
@@ -238,14 +238,14 @@ describe('App lesson-plan graph connection', () => {
     expect(planGraphToggle).toHaveAttribute('data-focus-target', 'lesson-plan-graph-toggle');
     expect(planGraphToggle).toHaveAttribute('data-focus-target-order', '1');
     expect(planGraphToggle.className).toContain('focus-visible:ring-accent');
-    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(fetcher).toHaveBeenCalledTimes(4);
 
     // 5. Graph reads remain explicit.
     await click('Open lesson-plan graph');
 
     // Exactly one authorized GET to /api/v1/lesson-plans/{id}/subgraph without query parameters
-    expect(fetcher).toHaveBeenCalledTimes(4);
-    const [subgraphUrl, subgraphInit] = fetcher.mock.calls[3];
+    expect(fetcher).toHaveBeenCalledTimes(5);
+    const [subgraphUrl, subgraphInit] = fetcher.mock.calls[4];
     expect(subgraphUrl).toBe(`${origin}/api/v1/lesson-plans/${planId1}/subgraph`);
     expect(subgraphInit?.method).toBe('GET');
     expect(new Headers(subgraphInit?.headers).get('Authorization')).toBe(
@@ -275,7 +275,7 @@ describe('App lesson-plan graph connection', () => {
     expect(secondConceptTarget.className).toContain('focus-visible:ring-accent');
 
     // Verify NO concept/learner fetch before selection in outline
-    expect(fetcher).toHaveBeenCalledTimes(4);
+    expect(fetcher).toHaveBeenCalledTimes(5);
 
     // 6. Explicitly select concept from the outline
     await click('Calculus Limits');
@@ -285,8 +285,8 @@ describe('App lesson-plan graph connection', () => {
     expect(screen.getByText('Current lesson position is unavailable; no active teaching position is reported.')).toBeInTheDocument();
 
     // Now exact concept detail and learner qualitative fetches are issued
-    expect(fetcher).toHaveBeenCalledTimes(6);
-    const calledUrls = [fetcher.mock.calls[4][0], fetcher.mock.calls[5][0]];
+    expect(fetcher).toHaveBeenCalledTimes(7);
+    const calledUrls = [fetcher.mock.calls[5][0], fetcher.mock.calls[6][0]];
     expect(calledUrls).toContain(`${origin}/api/v1/graph/concepts/${targetConceptId1}`);
     expect(calledUrls).toContain(`${origin}/api/v1/graph/concepts/${targetConceptId1}/learner`);
     expect(screen.getByText('Limits describe behavior near a point.')).toBeInTheDocument();
@@ -326,7 +326,7 @@ describe('App lesson-plan graph connection', () => {
     await click('Open lesson plans');
     await click('Introduction to Calculus');
     await click('Open lesson-plan graph');
-    expect(fetcher).toHaveBeenCalledTimes(4);
+    expect(fetcher).toHaveBeenCalledTimes(5);
     expect(screen.getByRole('heading', { name: 'Graph concepts' })).toBeInTheDocument();
 
     // Close catalog alone: does NOT close the graph or clear selection
@@ -340,7 +340,7 @@ describe('App lesson-plan graph connection', () => {
 
     // Reopen catalog: preserves selection
     await click('Open lesson plans');
-    expect(fetcher).toHaveBeenCalledTimes(5); // fresh catalog fetch
+    expect(fetcher).toHaveBeenCalledTimes(6); // fresh catalog fetch
     const catalogItem = screen.getByRole('button', { name: 'Introduction to Calculus' });
     expect(catalogItem).toHaveAttribute('aria-current', 'true');
     expect(screen.getByRole('heading', { name: 'Graph concepts' })).toBeInTheDocument();
@@ -353,8 +353,8 @@ describe('App lesson-plan graph connection', () => {
 
     // Reopening graph is explicit and starts a fresh read
     await click('Open lesson-plan graph');
-    expect(fetcher).toHaveBeenCalledTimes(6);
-    expect(fetcher.mock.calls[5][0]).toBe(`${origin}/api/v1/lesson-plans/${planId1}/subgraph`);
+    expect(fetcher).toHaveBeenCalledTimes(7);
+    expect(fetcher.mock.calls[6][0]).toBe(`${origin}/api/v1/lesson-plans/${planId1}/subgraph`);
     expect(screen.getByRole('heading', { name: 'Graph concepts' })).toBeInTheDocument();
   });
 
@@ -383,15 +383,15 @@ describe('App lesson-plan graph connection', () => {
     await click('Open lesson plans');
     await click('Introduction to Calculus');
     await click('Open lesson-plan graph');
-    expect(fetcher).toHaveBeenCalledTimes(4);
-    const [firstUrl, firstInit] = fetcher.mock.calls[3];
+    expect(fetcher).toHaveBeenCalledTimes(5);
+    const [firstUrl, firstInit] = fetcher.mock.calls[4];
     const firstSignal = firstInit?.signal as AbortSignal;
     expect(firstUrl).toBe(`${origin}/api/v1/lesson-plans/${planId1}/subgraph`);
     expect(firstSignal.aborted).toBe(false);
 
     await click('Linear Algebra Foundations');
     expect(firstSignal.aborted).toBe(true);
-    expect(fetcher).toHaveBeenCalledTimes(4);
+    expect(fetcher).toHaveBeenCalledTimes(6);
     expect(screen.getByRole('button', { name: 'Open lesson-plan graph' })).toHaveAttribute(
       'aria-expanded',
       'false',
@@ -401,12 +401,12 @@ describe('App lesson-plan graph connection', () => {
     await act(async () => first.resolve(Response.json(subgraphFixture1)));
     expect(screen.queryByRole('button', { name: 'Calculus Limits' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Open lesson-plan graph' })).toBeInTheDocument();
-    expect(fetcher).toHaveBeenCalledTimes(4);
+    expect(fetcher).toHaveBeenCalledTimes(6);
 
     // Only an explicit graph open requests the newly selected plan.
     await click('Open lesson-plan graph');
-    expect(fetcher).toHaveBeenCalledTimes(5);
-    expect(fetcher.mock.calls[4][0]).toBe(`${origin}/api/v1/lesson-plans/${planId2}/subgraph`);
+    expect(fetcher).toHaveBeenCalledTimes(7);
+    expect(fetcher.mock.calls[6][0]).toBe(`${origin}/api/v1/lesson-plans/${planId2}/subgraph`);
     expect(screen.getByRole('button', { name: 'Eigenvalues' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Calculus Limits' })).not.toBeInTheDocument();
   });
@@ -437,8 +437,8 @@ describe('App lesson-plan graph connection', () => {
 
     // Open lesson-plan graph; request is pending
     await click('Open lesson-plan graph');
-    expect(fetcher).toHaveBeenCalledTimes(4);
-    const [, init] = fetcher.mock.calls[3];
+    expect(fetcher).toHaveBeenCalledTimes(5);
+    const [, init] = fetcher.mock.calls[4];
     const signal = init?.signal as AbortSignal;
     expect(signal.aborted).toBe(false);
 
@@ -484,11 +484,11 @@ describe('App lesson-plan graph connection', () => {
 
     expect(screen.queryByRole('button', { name: /concept graph/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Graph concepts' })).not.toBeInTheDocument();
-    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(fetcher).toHaveBeenCalledTimes(4);
 
     await click('Open lesson-plan graph');
-    expect(fetcher).toHaveBeenCalledTimes(4);
-    expect(fetcher.mock.calls[3][0]).toBe(`${origin}/api/v1/lesson-plans/${planId1}/subgraph`);
+    expect(fetcher).toHaveBeenCalledTimes(5);
+    expect(fetcher.mock.calls[4][0]).toBe(`${origin}/api/v1/lesson-plans/${planId1}/subgraph`);
     expect(screen.getByRole('heading', { name: 'Graph concepts' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /concept graph/i })).not.toBeInTheDocument();
   });
@@ -519,7 +519,7 @@ describe('App lesson-plan graph connection', () => {
     await click('Introduction to Calculus');
     await click('Open lesson-plan graph');
     expect(screen.getByRole('heading', { name: 'Graph concepts' })).toBeInTheDocument();
-    expect(fetcher).toHaveBeenCalledTimes(4); // health, login, catalog, subgraph
+    expect(fetcher).toHaveBeenCalledTimes(5); // health, login, catalog, artifacts, subgraph
 
     // Sign out while lesson-plan graph is open
     openSettings();
@@ -547,7 +547,7 @@ describe('App lesson-plan graph connection', () => {
     expect(screen.queryByRole('heading', { name: 'Graph concepts' })).not.toBeInTheDocument();
 
     // Zero graph or lesson-plan requests issued during relogin
-    // Total requests = health(1), login1(2), catalog(3), subgraph(4), logout(5), login2(6) = 6
-    expect(fetcher).toHaveBeenCalledTimes(6);
+    // Total requests = health(1), login1(2), catalog(3), artifacts(4), subgraph(5), logout(6), login2(7) = 7
+    expect(fetcher).toHaveBeenCalledTimes(7);
   });
 });

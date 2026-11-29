@@ -83,6 +83,8 @@ describe('App lesson plans catalog', () => {
           return Response.json(session);
         case `${remoteOrigin}/api/v1/lesson-plans?limit=50`:
           return Response.json(lessonPlanFixture);
+        case `${remoteOrigin}/api/v1/artifacts?limit=24&lesson_plan_id=${planId}`:
+          return Response.json({ items: [], next_cursor: null });
         default:
           throw new Error(`Unexpected request: ${url}`);
       }
@@ -171,8 +173,8 @@ describe('App lesson plans catalog', () => {
       fireEvent.click(itemButton);
     });
 
-    // Selection does not issue additional requests
-    expect(fetcher).toHaveBeenCalledTimes(3);
+    // Selection loads generation-scoped artifact metadata
+    expect(fetcher).toHaveBeenCalledTimes(4);
 
     // Selection composes the teaching workspace and current-position/graph panels,
     // but neither opens the graph nor introduces an implicit graph read.
@@ -225,8 +227,8 @@ describe('App lesson plans catalog', () => {
 
     // 6. Explicit reopen within same handle preserves selection marker
     await click('Open lesson plans');
-    expect(fetcher).toHaveBeenCalledTimes(4);
-    expect(fetcher.mock.calls[3][0]).toBe(`${remoteOrigin}/api/v1/lesson-plans?limit=50`);
+    expect(fetcher).toHaveBeenCalledTimes(5);
+    expect(fetcher.mock.calls[4][0]).toBe(`${remoteOrigin}/api/v1/lesson-plans?limit=50`);
     const reopenedItem = screen.getByRole('button', { name: 'Introduction to Calculus' });
     expect(reopenedItem).toBeInTheDocument();
     expect(reopenedItem).toHaveAttribute('aria-current', 'true');
@@ -320,6 +322,77 @@ describe('App lesson plans catalog', () => {
     expect(screen.getByText('Startup: No lesson plan selected')).toBeInTheDocument();
   });
 
+  it('isolates live artifact references to the selected plan generation', async () => {
+    const planOne = planId;
+    const planTwo = 'd1111111-2222-3333-4444-555555555555';
+    const artifactPage = (kind: string) => Response.json({
+      items: [{
+        artifact_id: 'e1111111-2222-3333-4444-555555555555',
+        byte_size: 12,
+        concept_id: null,
+        created_at: '2026-11-29T00:00:00Z',
+        id: 'f1111111-2222-3333-4444-555555555555',
+        kind,
+        lesson_plan_id: planTwo,
+        media_type: kind === 'document' ? 'text/plain' : 'application/json',
+        session_id: null,
+        source_type: 'generated',
+        updated_at: '2026-11-29T00:00:00Z',
+        version: 1,
+      }],
+      next_cursor: null,
+    });
+    const deferredOld = deferredResponse();
+    const fetcher = vi.fn<typeof fetch>(async (url) => {
+      switch (url) {
+        case `${localOrigin}/health`:
+          return Response.json({ status: 'ok' });
+        case `${localOrigin}/api/v1/auth/login`:
+          return Response.json(session);
+        case `${localOrigin}/api/v1/lesson-plans?limit=50`:
+          return Response.json({
+            items: [
+              lessonPlanFixture.items[0],
+              { id: planTwo, title: 'Linear transformations', target_concept_id: targetConceptId },
+            ],
+            next_cursor: null,
+          });
+        case `${localOrigin}/api/v1/artifacts?limit=24&lesson_plan_id=${planOne}`:
+          return deferredOld.promise;
+        case `${localOrigin}/api/v1/artifacts?limit=24&lesson_plan_id=${planTwo}`:
+          return artifactPage('diagram');
+        default:
+          throw new Error(`Unexpected request: ${url}`);
+      }
+    });
+    vi.stubGlobal('fetch', fetcher);
+
+    render(<App />);
+    await adoptAndSignIn(localOrigin);
+    await click('Open lesson plans');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Introduction to Calculus' }));
+    });
+
+    const oldRequest = fetcher.mock.calls.find(([url]) =>
+      String(url).includes(`/api/v1/artifacts?limit=24&lesson_plan_id=${planOne}`),
+    );
+    expect(oldRequest).toBeDefined();
+    expect((oldRequest?.[1]?.signal as AbortSignal).aborted).toBe(false);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Linear transformations' }));
+    });
+    expect((oldRequest?.[1]?.signal as AbortSignal).aborted).toBe(true);
+    expect(await screen.findByRole('button', { name: /Diagram reference/i })).toBeInTheDocument();
+
+    await act(async () => {
+      deferredOld.resolve(artifactPage('video'));
+    });
+    expect(screen.getByRole('button', { name: /Diagram reference/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Video reference/i })).not.toBeInTheDocument();
+  });
+
   it('demonstrates subsequent same-origin sign-in/new handle starts closed, preserves signed-out placeholder, and has no previous selection before explicit open', async () => {
     const fetcher = vi.fn<typeof fetch>(async (url) => {
       switch (url) {
@@ -348,7 +421,7 @@ describe('App lesson plans catalog', () => {
     });
     expect(screen.getByText('Selected')).toBeInTheDocument();
     expect(screen.getByText('Lesson plan selected')).toBeInTheDocument();
-    expect(fetcher).toHaveBeenCalledTimes(3); // health, login, lesson-plans
+    expect(fetcher).toHaveBeenCalledTimes(4); // health, login, lesson-plans, artifact metadata
 
     // 2. Sign out
     openSettings();
@@ -373,16 +446,17 @@ describe('App lesson plans catalog', () => {
     const newHandleButton = screen.getByRole('button', { name: 'Open lesson plans' });
     expect(newHandleButton).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByRole('button', { name: 'Introduction to Calculus' })).not.toBeInTheDocument();
-    // Fetch calls should be 5: health(1), login1(2), plans1(3), logout(4), login2(5). No second plans call!
-    expect(fetcher).toHaveBeenCalledTimes(5);
+    // Fetch calls include artifact metadata after selection: health(1), login1(2),
+    // plans1(3), artifacts(4), logout(5), login2(6). No second plans call!
+    expect(fetcher).toHaveBeenCalledTimes(6);
     // Header has NO previous selection before explicit open
     expect(screen.getByText('Startup: No lesson plan selected')).toBeInTheDocument();
     expect(screen.queryByText('Lesson plan selected')).not.toBeInTheDocument();
 
     // 4. Explicit reopen issues catalog read, mounts panel, and has no previous selection
     await click('Open lesson plans');
-    expect(fetcher).toHaveBeenCalledTimes(6);
-    expect(fetcher.mock.calls[5][0]).toBe(`${localOrigin}/api/v1/lesson-plans?limit=50`);
+    expect(fetcher).toHaveBeenCalledTimes(7);
+    expect(fetcher.mock.calls[6][0]).toBe(`${localOrigin}/api/v1/lesson-plans?limit=50`);
     const newSessionItem = screen.getByRole('button', { name: 'Introduction to Calculus' });
     expect(newSessionItem).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Close lesson plans' })).toBeInTheDocument();
