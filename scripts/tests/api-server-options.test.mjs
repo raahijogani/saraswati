@@ -199,7 +199,15 @@ test('backend/Dockerfile.compose preserves nonroot user 10001 and JSON exec CMD 
     'backend/Dockerfile.compose must switch to USER appuser'
   );
 
-  // Verify Compose does not attempt multi-stage build assumptions
+  // The default image remains the lightweight runtime while the optional
+  // manim-runtime target layers the renderer dependencies on top of it.
   const stages = extractStages(content);
-  assert.equal(stages.length, 1, 'backend/Dockerfile.compose must define a single stage');
+  assert.deepEqual(
+    stages.map(({ alias }) => alias),
+    ['runtime', 'manim-runtime', 'default'],
+    'backend/Dockerfile.compose must define runtime, manim-runtime, and default stages'
+  );
+  assert.equal(stages.at(-1)?.alias, 'default', 'backend/Dockerfile.compose final stage must be default');
+  assert.equal(stages[1]?.base, 'runtime', 'manim-runtime must build from the runtime stage');
+  assert.equal(stages[2]?.base, 'runtime', 'default must build from the runtime stage');
 });
