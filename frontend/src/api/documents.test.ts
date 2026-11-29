@@ -145,4 +145,22 @@ describe('documents adapter', () => {
     ).rejects.toMatchObject({ code: 'protocol', message: ERROR_MESSAGES.protocol });
   });
 
+  it('reads supported document content through the authenticated transport with cancellation', async () => {
+    const raw = {
+      content_type: 'text/markdown',
+      bytes: new Uint8Array([35, 32, 72, 105]),
+    };
+    const { request, api } = makeApi(raw);
+    const controller = new AbortController();
+
+    const content = await api.readDocumentContent(DOC_ID, controller.signal);
+
+    expect(Array.from(content.bytes)).toEqual([35, 32, 72, 105]);
+    expect(content.contentType).toBe('text/markdown');
+    expect(request).toHaveBeenCalledWith(
+      `/api/v1/documents/${DOC_ID}/content`,
+      { method: 'GET', auth: 'required', signal: controller.signal },
+    );
+  });
+
 });
