@@ -78,6 +78,12 @@ cp .env.example .env
 | `SARASWATI_AUTH_SESSION_TTL_SECONDS` | `604800` | Opaque session lifetime in seconds (default 7 days). |
 | `SARASWATI_AUTH_BOOTSTRAP_TOKEN` | `""` | Secret token required for initial account setup via `POST /api/v1/auth/bootstrap`. Leaving unset disables bootstrap. |
 | `SARASWATI_ENABLE_LOCAL_PLANNING_EXECUTOR` | `0` | Set to `1` only for the bounded local deterministic planning smoke path; it does not enable provider-backed or source-grounded AI generation. |
+| `SARASWATI_ENABLE_AI_PLANNING_EXECUTOR` | `0` | Set to `1` to enable provider-backed planning. Requires the `SARASWATI_AI_*` settings below and uses sanitized, bounded JSON validation. |
+| `SARASWATI_AI_BASE_URL` | unset | OpenAI-compatible provider base URL, such as a private local ninfer endpoint; never expose credentials in the repository. |
+| `SARASWATI_AI_MODEL` | unset | Provider model identifier. |
+| `SARASWATI_AI_API_KEY` | unset | Optional provider credential; pass through deployment secrets only. |
+| `SARASWATI_AI_TIMEOUT_SECONDS` | `30` | Maximum provider request timeout. |
+| `SARASWATI_AI_MAX_RETRIES` | `2` | Bounded provider retry count. |
 
 ### Security & Integration Rules
 

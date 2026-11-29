@@ -192,7 +192,9 @@ make help
   npm run api:check --prefix frontend
   ```
 
-*Note:* An opt-in local deterministic planning executor now supports a bounded
-request-to-plan smoke path (`SARASWATI_ENABLE_LOCAL_PLANNING_EXECUTOR=1`). It is
-not source-grounded AI generation; provider-backed planning, teaching,
-assessment, and live search remain under development.
+*Note:* Planning supports two explicit modes: the deterministic smoke path
+(`SARASWATI_ENABLE_LOCAL_PLANNING_EXECUTOR=1`) and provider-backed strict-JSON
+planning (`SARASWATI_ENABLE_AI_PLANNING_EXECUTOR=1` plus `SARASWATI_AI_*`
+settings). The provider mode is now wired and tested against mocked responses;
+source-grounded teaching, assessment, artifact generation, and live search remain
+follow-up runtime slices.

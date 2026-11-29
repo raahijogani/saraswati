@@ -85,13 +85,13 @@ Initial foundations are implemented and locally tested:
   a lesson. The lesson request input and document upload input in the footer
   remain read-only and disabled in the UI.
 
-The desktop interface now supports an authenticated, bounded local planning
-request path when `SARASWATI_ENABLE_LOCAL_PLANNING_EXECUTOR=1` is enabled on the
-backend: a deterministic placeholder plan and owner-scoped graph records are
-created and the desktop polls until completion. This is development scaffolding,
-not source-grounded AI generation. Interactive teaching and assessment turns,
-provider-backed lesson planning, and live search execution remain under
-development.
+The desktop interface now supports authenticated bounded planning requests.
+With `SARASWATI_ENABLE_AI_PLANNING_EXECUTOR=1` and valid `SARASWATI_AI_*`
+settings, an OpenAI-compatible provider proposes a strictly validated lesson
+plan and prerequisite graph, and the desktop polls until completion. The local
+`SARASWATI_ENABLE_LOCAL_PLANNING_EXECUTOR=1` mode remains a deterministic smoke
+fallback. Provider-backed source grounding, interactive teaching and assessment
+loops, artifact generation, and live search execution remain under development.
 
 Verification includes host DOM tests with fake network responses, a same-origin
 browser smoke test with mocked responses, native HTTP client loopback test suites,

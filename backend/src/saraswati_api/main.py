@@ -9,6 +9,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session, sessionmaker
 
+from saraswati_api.ai.client import ChatCompletionClient
+from saraswati_api.ai.config import load_chat_config_from_env
 from saraswati_api.agent_job_event_routes import create_agent_job_event_router
 from saraswati_api.agent_job_routes import create_agent_job_router
 from saraswati_api.artifact_routes import create_artifact_router
@@ -31,6 +33,7 @@ from saraswati_api.planning_job_routes import create_planning_job_router
 from saraswati_api.planning_job_runner import (
     LocalDeterministicPlanningExecutor,
     PlanningExecutor,
+    ProviderPlanningService,
 )
 
 DEFAULT_ALLOWED_ORIGINS: list[str] = ["http://localhost:5173"]
@@ -72,6 +75,8 @@ def create_app(
     document_storage_service: DocumentStorageService | None = None,
     enable_local_planning_executor: bool | None = None,
     local_planning_executor: PlanningExecutor | None = None,
+    enable_ai_planning_executor: bool | None = None,
+    provider_planning_service: ProviderPlanningService | None = None,
 ) -> FastAPI:
     """Application factory initializing FastAPI with configured CORS and routes."""
     if enable_local_planning_executor is None:
@@ -94,6 +99,31 @@ def create_app(
             if local_planning_executor is not None
             else LocalDeterministicPlanningExecutor()
         )
+    if enable_ai_planning_executor is None:
+        ai_executor_setting = os.getenv("SARASWATI_ENABLE_AI_PLANNING_EXECUTOR", "0")
+        if ai_executor_setting not in ("0", "1"):
+            raise ValueError(
+                "SARASWATI_ENABLE_AI_PLANNING_EXECUTOR must be 0 or 1"
+            )
+        ai_executor_enabled = ai_executor_setting == "1"
+    elif type(enable_ai_planning_executor) is bool:
+        ai_executor_enabled = enable_ai_planning_executor
+    else:
+        raise ValueError("enable_ai_planning_executor must be a bool")
+    if local_executor_enabled and ai_executor_enabled:
+        raise ValueError("Only one planning executor may be enabled")
+    if ai_executor_enabled:
+        configured_provider_service = (
+            provider_planning_service
+            if provider_planning_service is not None
+            else ProviderPlanningService(
+                ChatCompletionClient(load_chat_config_from_env())
+            )
+        )
+    elif provider_planning_service is not None:
+        raise ValueError("Provider planning service requires AI planning to be enabled")
+    else:
+        configured_provider_service = None
 
     if allowed_origins is None:
         origins = parse_allowed_origins(os.getenv("SARASWATI_ALLOWED_ORIGINS"))
@@ -115,6 +145,8 @@ def create_app(
                 yield
             finally:
                 app.state.auth_runtime = None
+                if configured_provider_service is not None:
+                    await configured_provider_service.aclose()
 
     application = FastAPI(
         title="Saraswati API",
@@ -211,6 +243,7 @@ def create_app(
             require_principal=application.state.auth_principal_dependency,
             get_session_factory=get_session_factory,
             local_executor=configured_local_executor,
+            provider_planning_service=configured_provider_service,
         )
     )
     application.include_router(

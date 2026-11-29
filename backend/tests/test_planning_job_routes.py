@@ -10,6 +10,7 @@ from unittest.mock import MagicMock
 import uuid
 from uuid import UUID
 
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
@@ -17,6 +18,8 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session, sessionmaker
 
+from saraswati_api.ai.client import ChatCompletionClient
+from saraswati_api.ai.config import ChatConfig
 from saraswati_api.auth.config import AuthSettings
 from saraswati_api.auth.database import create_auth_engine, create_auth_session_factory
 from saraswati_api.auth.routes import build_auth_dependency
@@ -49,6 +52,7 @@ from saraswati_api.planning_job_runner import (
     LocalDeterministicPlanningExecutor,
     PlanningExecutionPaused,
     PlanningRequest,
+    ProviderPlanningService,
 )
 from saraswati_api.planning_job_routes import (
     create_planning_job_router,
@@ -1524,6 +1528,45 @@ def _make_local_execution_client(
     return TestClient(app, client=("127.0.0.1", 50000))
 
 
+def _make_provider_execution_client(
+    store: sessionmaker[Session],
+    handler: Callable[[httpx.Request], httpx.Response],
+) -> TestClient:
+    http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    service = ProviderPlanningService(
+        ChatCompletionClient(
+            ChatConfig(
+                base_url="http://provider.test/v1",
+                model="test-model",
+                api_key="provider-test-secret-canary",
+                max_retries=0,
+            ),
+            http_client=http_client,
+        )
+    )
+    app = create_app(
+        auth_session_factory=store,
+        auth_settings=AuthSettings(),
+        enable_ai_planning_executor=True,
+        provider_planning_service=service,
+    )
+    return TestClient(app, client=("127.0.0.1", 50000))
+
+
+def _completion_response(content: str) -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={
+            "choices": [
+                {
+                    "message": {"role": "assistant", "content": content},
+                    "finish_reason": "stop",
+                }
+            ]
+        },
+    )
+
+
 def test_local_executor_completes_persisted_owner_scoped_plan(
     store: sessionmaker[Session],
     seed_data: SeedData,
@@ -1604,6 +1647,9 @@ def test_local_executor_is_disabled_by_default_and_job_remains_queued(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("SARASWATI_ENABLE_LOCAL_PLANNING_EXECUTOR", raising=False)
+    monkeypatch.delenv("SARASWATI_ENABLE_AI_PLANNING_EXECUTOR", raising=False)
+    monkeypatch.setenv("SARASWATI_AI_BASE_URL", "http://provider.invalid/v1")
+    monkeypatch.setenv("SARASWATI_AI_MODEL", "test-model")
     app = create_app(auth_session_factory=store, auth_settings=AuthSettings())
     with TestClient(app, client=("127.0.0.1", 50000)) as client:
         created = post_job(client, seed_data.user1.token, topic="No local execution")
@@ -1617,6 +1663,98 @@ def test_local_executor_is_disabled_by_default_and_job_remains_queued(
         assert read.json()["status"] == "queued"
         assert read.json()["planning_metadata"] is None
 
+        with store() as session:
+            assert session.scalars(select(Concept.id)).all() == []
+            assert session.scalars(select(LessonPlan.id)).all() == []
+
+
+def test_provider_executor_persists_validated_plan_and_safe_metadata(
+    store: sessionmaker[Session],
+    seed_data: SeedData,
+) -> None:
+    response_content = (
+        '{"target_title":"Vector spaces","prerequisites":["Linear combinations",'
+        '"Span"],"edges":[{"prerequisite":"Linear combinations",'
+        '"dependent":"Vector spaces","type":"prerequisite_of"},'
+        '{"prerequisite":"Span","dependent":"Vector spaces",'
+        '"type":"prerequisite_of"}],"plan_title":"Learning vector spaces",'
+        '"plan_description":"Build the foundations for vector spaces."}'
+    )
+    seen_requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_requests.append(request)
+        return _completion_response(response_content)
+
+    with _make_provider_execution_client(store, handler) as client:
+        created = post_job(
+            client,
+            seed_data.user1.token,
+            topic="Linear algebra",
+            target_concept_title="Vector spaces",
+        )
+        assert created.status_code == 201
+        job_id = created.json()["job_id"]
+        response = client.get(
+            f"/api/v1/planning-jobs/{job_id}",
+            headers=auth_header(seed_data.user1.token),
+        )
+        assert_safe(response, 200)
+        job = response.json()
+        assert job["status"] == "completed"
+        assert job["target_concept_title"] == "Vector spaces"
+        assert job["planning_metadata"]["execution_mode"] == "ai_provider"
+        assert job["planning_metadata"]["source_grounding_status"] == (
+            "required_unavailable"
+        )
+        assert job["planning_metadata"]["instructional_content_generated"] is False
+        assert "provider-test-secret-canary" not in response.text
+        assert response_content not in str(job["planning_metadata"])
+
+        plan_id = job["planning_metadata"]["lesson_plan_id"]
+        graph_response = client.get(
+            f"/api/v1/lesson-plans/{plan_id}/subgraph",
+            headers=auth_header(seed_data.user1.token),
+        )
+        assert graph_response.status_code == 200
+        graph = graph_response.json()
+        assert graph["plan"]["title"] == "Learning vector spaces"
+        assert len(graph["nodes"]) == 3
+        assert len(graph["edges"]) == 2
+        assert {node["title"] for node in graph["nodes"]} == {
+            "Linear combinations",
+            "Span",
+            "Vector spaces",
+        }
+        assert all(
+            edge["edge_type"] == "prerequisite_of" for edge in graph["edges"]
+        )
+        assert seen_requests[0].headers["authorization"] == (
+            "Bearer provider-test-secret-canary"
+        )
+
+
+def test_provider_failure_is_sanitized_and_does_not_persist_graph(
+    store: sessionmaker[Session],
+    seed_data: SeedData,
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, json={"error": "provider-test-secret-canary"})
+
+    with _make_provider_execution_client(store, handler) as client:
+        created = post_job(client, seed_data.user1.token, topic="Safe provider failure")
+        assert created.status_code == 201
+        job_id = created.json()["job_id"]
+        response = client.get(
+            f"/api/v1/planning-jobs/{job_id}",
+            headers=auth_header(seed_data.user1.token),
+        )
+        assert_safe(response, 200)
+        job = response.json()
+        assert job["status"] == "failed"
+        assert job["error_code"] == "provider_unavailable"
+        assert job["planning_metadata"] is None
+        assert "provider-test-secret-canary" not in response.text
         with store() as session:
             assert session.scalars(select(Concept.id)).all() == []
             assert session.scalars(select(LessonPlan.id)).all() == []

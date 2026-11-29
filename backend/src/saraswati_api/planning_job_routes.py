@@ -22,6 +22,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.responses import JSONResponse
 
+from saraswati_api.ai.exceptions import (
+    ChatAdapterError,
+    ProviderUnavailableError,
+    TimeoutError as ChatTimeoutError,
+)
 from saraswati_api.auth.schemas import AuthPrincipalResponse
 from saraswati_api.auth.service import AuthServiceError
 from saraswati_api.graph_cursors import (
@@ -76,8 +81,10 @@ from saraswati_api.planning_job_contract import (
 from saraswati_api.planning_job_runner import (
     PlanningExecutionPaused,
     PlanningExecutor,
+    PlanningProviderValidationError,
     PlanningRequest,
     PlanningRunResult,
+    ProviderPlanningService,
     run_bounded_planning,
 )
 from saraswati_db.agent_job_repository import (
@@ -110,6 +117,7 @@ _CONFLICT_MESSAGE: Final[str] = "Planning job conflict"
 _UNAVAILABLE_MESSAGE: Final[str] = "Planning jobs unavailable"
 _CONFIG_ERROR_MESSAGE: Final[str] = "Invalid planning job router configuration"
 _LOCAL_EXECUTION_ERROR_MESSAGE: Final[str] = "Local planning execution failed"
+_PROVIDER_EXECUTION_ERROR_MESSAGE: Final[str] = "AI planning execution failed"
 _logger = logging.getLogger(__name__)
 
 _NO_CACHE: Final[dict[str, str]] = {
@@ -905,6 +913,84 @@ def _complete_local_planning_job(
         return True
 
 
+def _complete_provider_planning_job(
+    factory: sessionmaker[Session],
+    owner_id: UUID,
+    job_id: UUID,
+    state: PlanningJobState,
+    run_result: PlanningRunResult,
+) -> bool:
+    with factory() as session:
+        state_repo = PlanningJobStateRepository(session, owner_id=owner_id)
+        snapshot = state_repo.get(job_id)
+        if snapshot.status != "running":
+            return False
+
+        graph_repo = GraphRepository(session, owner_id=owner_id)
+        target = graph_repo.create_concept(run_result.draft.target_concept_title)
+        concept_ids = {target.title: target.id}
+        for prerequisite in run_result.draft.prerequisites:
+            concept = graph_repo.create_concept(prerequisite.title)
+            concept_ids[concept.title] = concept.id
+        for edge in run_result.draft.edges:
+            graph_repo.add_edge(
+                concept_ids[edge.prerequisite_title],
+                concept_ids[edge.dependent_title],
+                EdgeType.PREREQUISITE_OF,
+            )
+
+        plan = LessonPlan(
+            owner_id=owner_id,
+            target_concept_id=target.id,
+            title=run_result.draft.lesson_plan_title,
+            description=run_result.draft.lesson_plan_description,
+        )
+        session.add(plan)
+        session.flush()
+        for concept_id in concept_ids.values():
+            graph_repo.add_plan_member(plan.id, concept_id)
+
+        node_count = len(concept_ids)
+        edge_count = len(run_result.draft.edges)
+        final_progress = replace(
+            state.progress,
+            iterations=run_result.iterations,
+            discovered_nodes_count=node_count,
+            prerequisite_edges_count=edge_count,
+            final_nodes_count=node_count,
+            final_edges_count=edge_count,
+        )
+        state_with_target = replace(
+            state,
+            target_concept_id=target.id,
+            target_concept_title=target.title,
+        )
+        completed, _ = complete_planning_job(
+            state_with_target,
+            final_progress=final_progress,
+        )
+        metadata = {
+            **run_result.metadata,
+            "lesson_plan_id": str(plan.id),
+        }
+        state_repo.update(
+            job_id=job_id,
+            status=completed.status.value,
+            current_stage=completed.current_stage.value,
+            target_concept_id=completed.target_concept_id,
+            target_concept_title=completed.target_concept_title,
+            progress=completed.progress.to_dict(),
+            serialized_state=completed.to_json(),
+            planning_metadata=metadata,
+            stop_reason=completed.stop_reason.value if completed.stop_reason else None,
+            error_code=None,
+            error_message=None,
+            expected_version=snapshot.version,
+        )
+        session.commit()
+        return True
+
+
 def _pause_local_planning_job(
     factory: sessionmaker[Session], owner_id: UUID, job_id: UUID
 ) -> None:
@@ -942,6 +1028,36 @@ def _fail_local_planning_job(
             expected_owner_id=owner_id,
         )
         failed, _ = fail_planning_job(state, PlanningJobErrorCode.INTERNAL_ERROR)
+        repo.update(
+            job_id=job_id,
+            status=failed.status.value,
+            current_stage=failed.current_stage.value,
+            progress=failed.progress.to_dict(),
+            serialized_state=failed.to_json(),
+            stop_reason=failed.stop_reason.value if failed.stop_reason else None,
+            error_code=failed.error_code.value if failed.error_code else None,
+            error_message=failed.error_message,
+            expected_version=snapshot.version,
+        )
+        session.commit()
+
+
+def _fail_provider_planning_job(
+    factory: sessionmaker[Session],
+    owner_id: UUID,
+    job_id: UUID,
+    error_code: PlanningJobErrorCode,
+) -> None:
+    with factory() as session:
+        repo = PlanningJobStateRepository(session, owner_id=owner_id)
+        snapshot = repo.get(job_id)
+        if snapshot.status not in ("queued", "running") or not snapshot.serialized_state:
+            return
+        state = deserialize_planning_state(
+            snapshot.serialized_state,
+            expected_owner_id=owner_id,
+        )
+        failed, _ = fail_planning_job(state, error_code)
         repo.update(
             job_id=job_id,
             status=failed.status.value,
@@ -1016,17 +1132,120 @@ def _run_local_planning_job(
             _logger.error(_LOCAL_EXECUTION_ERROR_MESSAGE)
 
 
+async def _run_provider_planning_job(
+    factory: sessionmaker[Session],
+    owner_id: UUID,
+    job_id: UUID,
+    service: ProviderPlanningService,
+) -> None:
+    try:
+        with factory() as session:
+            repo = PlanningJobStateRepository(session, owner_id=owner_id)
+            snapshot = repo.get(job_id)
+            if snapshot.status != "queued" or not snapshot.serialized_state:
+                return
+            state = deserialize_planning_state(
+                snapshot.serialized_state,
+                expected_owner_id=owner_id,
+            )
+            state, _ = start_planning_job(state)
+            repo.update(
+                job_id=job_id,
+                status=state.status.value,
+                current_stage=state.current_stage.value,
+                progress=state.progress.to_dict(),
+                serialized_state=state.to_json(),
+                clear_stop_reason=True,
+                expected_version=snapshot.version,
+            )
+            session.commit()
+
+        try:
+            run_result = await service.plan(
+                PlanningRequest(
+                    topic=snapshot.topic,
+                    target_concept_title=snapshot.target_concept_title,
+                    target_concept_key=snapshot.target_concept_key,
+                )
+            )
+        except (ChatTimeoutError, TimeoutError):
+            _fail_provider_planning_job(
+                factory, owner_id, job_id, PlanningJobErrorCode.TIMEOUT
+            )
+            return
+        except ProviderUnavailableError:
+            _fail_provider_planning_job(
+                factory,
+                owner_id,
+                job_id,
+                PlanningJobErrorCode.PROVIDER_UNAVAILABLE,
+            )
+            return
+        except (PlanningProviderValidationError, ChatAdapterError):
+            _fail_provider_planning_job(
+                factory, owner_id, job_id, PlanningJobErrorCode.PROVIDER_FAILURE
+            )
+            return
+        except Exception:
+            _logger.error(_PROVIDER_EXECUTION_ERROR_MESSAGE)
+            _fail_provider_planning_job(
+                factory, owner_id, job_id, PlanningJobErrorCode.PROVIDER_FAILURE
+            )
+            return
+
+        if (
+            type(run_result) is not PlanningRunResult
+            or run_result.iterations != 1
+            or run_result.metadata.get("execution_mode") != "ai_provider"
+            or run_result.metadata.get("source_grounding_status")
+            != "required_unavailable"
+        ):
+            _fail_provider_planning_job(
+                factory, owner_id, job_id, PlanningJobErrorCode.PROVIDER_FAILURE
+            )
+            return
+
+        for stage in STAGE_SEQUENCE[1:]:
+            state, _ = transition_to_stage(state, stage)
+            if not _persist_local_contract_state(
+                factory,
+                owner_id,
+                job_id,
+                state,
+                expected_status="running",
+            ):
+                return
+        _complete_provider_planning_job(factory, owner_id, job_id, state, run_result)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        _logger.error(_PROVIDER_EXECUTION_ERROR_MESSAGE)
+        try:
+            _fail_provider_planning_job(
+                factory, owner_id, job_id, PlanningJobErrorCode.INTERNAL_ERROR
+            )
+        except Exception:
+            _logger.error(_PROVIDER_EXECUTION_ERROR_MESSAGE)
+
+
 def create_planning_job_router(
     *,
     require_principal: Callable[[Request], AuthPrincipalResponse],
     get_session_factory: Callable[[], sessionmaker[Session]],
     event_source: Callable[..., Sequence[Any]] | None = None,
     local_executor: PlanningExecutor | None = None,
+    provider_planning_service: ProviderPlanningService | None = None,
 ) -> APIRouter:
     """Create versioned owner-scoped planning job router."""
     if not callable(require_principal) or not callable(get_session_factory):
         raise ValueError(_CONFIG_ERROR_MESSAGE) from None
     if local_executor is not None and not callable(getattr(local_executor, "step", None)):
+        raise ValueError(_CONFIG_ERROR_MESSAGE) from None
+    if provider_planning_service is not None and not isinstance(
+        provider_planning_service, ProviderPlanningService
+    ):
+        raise ValueError(_CONFIG_ERROR_MESSAGE) from None
+    if local_executor is not None and provider_planning_service is not None:
         raise ValueError(_CONFIG_ERROR_MESSAGE) from None
 
     router = APIRouter(
@@ -1142,7 +1361,15 @@ def create_planning_job_router(
                 planning_metadata=body.planning_metadata,
             )
             session.commit()
-            if local_executor is not None:
+            if provider_planning_service is not None:
+                background_tasks.add_task(
+                    _run_provider_planning_job,
+                    factory,
+                    principal.user_id,
+                    agent_job.id,
+                    provider_planning_service,
+                )
+            elif local_executor is not None:
                 background_tasks.add_task(
                     _run_local_planning_job,
                     factory,

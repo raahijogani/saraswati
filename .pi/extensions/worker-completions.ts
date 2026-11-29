@@ -103,6 +103,13 @@ export default function (pi: ExtensionAPI) {
     stop();
     context = ctx;
     directory = join(ctx.cwd, '.pi', 'worker-state');
+    // A coordinator session must receive detached-worker completions without
+    // requiring a manual claim after every Pi restart. Preserve an explicit
+    // manual pause; it is the deliberate opt-out from automatic takeover.
+    if (process.env.SARASWATI_AUTO_CLAIM_WORKERS !== '0') {
+      const pause = readQuotaPause(directory, ctx.sessionManager.getSessionId());
+      if (!pause.manual) claimCoordinator(directory, ctx.sessionManager.getSessionId());
+    }
     unsubscribe = pi.events.on(QUOTA_EVENT, (value) => {
       const next = value as Observation | null;
       if (!next || next.sessionId !== ctx.sessionManager.getSessionId()

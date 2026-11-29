@@ -154,7 +154,12 @@ Tested contracts: [tests/test_graph_app.py](tests/test_graph_app.py), [tests/tes
 
 ### Planning jobs and lesson plan reads
 
-`POST /api/v1/planning-jobs` and the related job-read/control endpoints require a valid Bearer session and use only its owner ID. The backend can run a bounded local deterministic executor when `SARASWATI_ENABLE_LOCAL_PLANNING_EXECUTOR=1`; this creates an explicitly labelled placeholder plan and owner-scoped graph records without providers, source text, or instructional content. The default remains queued-only when the flag is unset or `0`. Provider-backed planning, teaching, assessment, and source-grounded generation are not implemented by this local mode.
+`POST /api/v1/planning-jobs` and the related job-read/control endpoints require a valid Bearer session and use only its owner ID. The backend supports two explicit execution modes:
+
+- `SARASWATI_ENABLE_LOCAL_PLANNING_EXECUTOR=1` creates an explicitly labelled deterministic placeholder plan and owner-scoped graph records without providers, source text, or instructional content.
+- `SARASWATI_ENABLE_AI_PLANNING_EXECUTOR=1` uses the configured OpenAI-compatible `SARASWATI_AI_*` provider settings, validates a bounded strict-JSON plan response, and persists owner-scoped AI-proposed concepts/edges and plan metadata. It does not yet provide source-grounded teaching or assessment turns.
+
+Both flags default to `0` and cannot be enabled together. The default remains queued-only when neither is enabled. Provider-backed teaching, assessment, source retrieval composition, and artifact generation remain separate follow-up runtime slices.
 
 The lesson-plan catalog and subgraph endpoints require a valid Bearer session and use only its owner ID. Success and handler-generated error responses include `Cache-Control: no-store` and `Pragma: no-cache`; authentication errors use the same headers.
 

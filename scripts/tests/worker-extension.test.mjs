@@ -7,6 +7,10 @@ import extension from '../../.pi/extensions/worker-completions.ts';
 import { QUOTA_EVENT } from '../../.pi/extensions/lib/worker-quota.mjs';
 import { readJson, writeJson } from '../../.pi/extensions/lib/worker-state.mjs';
 
+// Unit tests preserve the explicit-claim behavior; production defaults to
+// automatic ownership so detached completions wake the active coordinator.
+process.env.SARASWATI_AUTO_CLAIM_WORKERS = '0';
+
 function coordinator(t, owner = 'this-session') {
   const cwd = mkdtempSync(join(tmpdir(), 'saraswati-extension-'));
   const state = join(cwd, '.pi/worker-state');
@@ -61,6 +65,20 @@ function coordinator(t, owner = 'this-session') {
   event('session_start');
   return { event, emit, command, complete, messages, notifications, runtime, pausePath, manifestPath, notifiedPath, listeners };
 }
+
+test('new coordinator automatically claims worker ownership and wakes on completion', t => {
+  const previous = process.env.SARASWATI_AUTO_CLAIM_WORKERS;
+  delete process.env.SARASWATI_AUTO_CLAIM_WORKERS;
+  try {
+    const c = coordinator(t, 'old-session');
+    assert.equal(readJson(c.manifestPath, null).coordinatorSessionId, 'this-session');
+    c.complete('run-auto-claim');
+    c.emit();
+    assert.equal(c.messages[0].message.details.completed[0].runId, 'run-auto-claim');
+  } finally {
+    process.env.SARASWATI_AUTO_CLAIM_WORKERS = previous ?? '0';
+  }
+});
 
 test('ordinary recovery waits for fresh owned telemetry and idle, then acknowledges only once', async t => {
   const c = coordinator(t);
