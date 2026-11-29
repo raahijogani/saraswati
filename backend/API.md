@@ -157,9 +157,10 @@ Tested contracts: [tests/test_graph_app.py](tests/test_graph_app.py), [tests/tes
 `POST /api/v1/planning-jobs` and the related job-read/control endpoints require a valid Bearer session and use only its owner ID. The backend supports two explicit execution modes:
 
 - `SARASWATI_ENABLE_LOCAL_PLANNING_EXECUTOR=1` creates an explicitly labelled deterministic placeholder plan and owner-scoped graph records without providers, source text, or instructional content.
-- `SARASWATI_ENABLE_AI_PLANNING_EXECUTOR=1` uses the configured OpenAI-compatible `SARASWATI_AI_*` provider settings, validates a bounded strict-JSON plan response, and persists owner-scoped AI-proposed concepts/edges and plan metadata. It does not yet provide source-grounded teaching or assessment turns.
+- `SARASWATI_ENABLE_AI_PLANNING_EXECUTOR=1` uses the configured OpenAI-compatible `SARASWATI_AI_*` provider settings, validates a bounded strict-JSON plan response, and persists owner-scoped AI-proposed concepts/edges and plan metadata.
+- `SARASWATI_ENABLE_AI_TEACHING_EXECUTOR=1` additionally enables owner-scoped grounded teaching sessions, strict provider turn validation, deterministic quiz evaluation, and bounded learner observations. It requires AI planning and pauses truthfully when approved document evidence is unavailable.
 
-Both flags default to `0` and cannot be enabled together. The default remains queued-only when neither is enabled. Provider-backed teaching, assessment, source retrieval composition, and artifact generation remain separate follow-up runtime slices.
+All executor flags default to `0`; planning and teaching flags cannot be enabled inconsistently. The default remains queued-only when neither is enabled. Source-grounded web retrieval, artifact generation, and visualization execution remain separate follow-up runtime slices.
 
 The lesson-plan catalog and subgraph endpoints require a valid Bearer session and use only its owner ID. Success and handler-generated error responses include `Cache-Control: no-store` and `Pragma: no-cache`; authentication errors use the same headers.
 

@@ -9,6 +9,7 @@ import { createPlanningJobApi, type PlanningJobApi } from './planningJobs';
 import { createLessonPlanSubgraphApi, type LessonPlanSubgraphApi } from './lessonPlanSubgraph';
 import { createDocumentApi, type DocumentApi } from './documents';
 import { createArtifactApi, type ArtifactApi } from './artifacts';
+import { createTeachingSessionApi, type TeachingSessionApi } from './teachingSessions';
 
 export interface SignedInBackendOptions {
   readonly fetch?: typeof globalThis.fetch;
@@ -26,6 +27,7 @@ export interface SignedInBackend {
   readonly lessonPlanSubgraphApi: LessonPlanSubgraphApi;
   readonly documentApi?: DocumentApi;
   readonly artifactApi?: ArtifactApi;
+  readonly teachingSessionApi: TeachingSessionApi;
   readonly auth: Readonly<Pick<AuthApi, 'me' | 'logout'>>;
   clearAccess(): void;
 }
@@ -77,6 +79,7 @@ export function createSignedInBackend(
     lessonPlanSubgraphApi: createLessonPlanSubgraphApi(transport),
     documentApi: createDocumentApi(transport),
     artifactApi: createArtifactApi(transport),
+    teachingSessionApi: createTeachingSessionApi(transport),
     auth: Object.freeze({ me: authApi.me, logout: authApi.logout }),
     clearAccess: tokenHolder.clearAccess,
   });

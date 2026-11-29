@@ -269,7 +269,7 @@ SELECT version_num FROM alembic_version;
 ")
 echo "Observed Alembic revision: ${VERSION_NUM}"
 
-EXPECTED_VERSION="20261123_0009"
+EXPECTED_VERSION="20261129_0010"
 if [ "${VERSION_NUM}" != "${EXPECTED_VERSION}" ]; then
     echo "ERROR: Expected migration version '${EXPECTED_VERSION}', found '${VERSION_NUM}'."
     exit 1
@@ -279,11 +279,11 @@ echo "==> Verifying core schema tables in PostgreSQL..."
 TABLE_COUNT=$(compose exec -T db psql -U saraswati -d saraswati -t -A -c "
 SELECT count(*) FROM information_schema.tables
 WHERE table_schema = 'public'
-  AND table_name IN ('users', 'concepts', 'concept_edges', 'lesson_plans', 'lesson_plan_memberships', 'learner_states');
+  AND table_name IN ('users', 'concepts', 'concept_edges', 'lesson_plans', 'lesson_plan_memberships', 'learner_states', 'teaching_sessions');
 ")
-echo "Core schema tables found: ${TABLE_COUNT} / 6"
-if [ "${TABLE_COUNT}" -lt 6 ]; then
-    echo "ERROR: Expected at least 6 core schema tables, found ${TABLE_COUNT}."
+echo "Core schema tables found: ${TABLE_COUNT} / 7"
+if [ "${TABLE_COUNT}" -lt 7 ]; then
+    echo "ERROR: Expected at least 7 core schema tables, found ${TABLE_COUNT}."
     exit 1
 fi
 

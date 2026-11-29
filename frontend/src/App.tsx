@@ -8,6 +8,7 @@ import { ConceptGraphWorkspace } from "./graph/ConceptGraphWorkspace";
 import { LessonPlanCatalogPanel } from "./lessonPlans/LessonPlanCatalogPanel";
 import { LessonPlanGraphPanel } from "./lessonPlans/LessonPlanGraphPanel";
 import { TeachingAssessmentPanel } from "./teaching/TeachingAssessmentPanel";
+import { TeachingSessionPanel } from "./teaching/TeachingSessionPanel";
 import { LearningStatusPanel } from "./teaching/LearningStatusPanel";
 import { ArtifactReferencePanel } from "./artifacts/ArtifactReferencePanel";
 import type { ArtifactReference } from "./artifacts/ArtifactReferencePanel";
@@ -516,6 +517,11 @@ export default function App(): JSX.Element {
               className="min-h-0 flex-1 overflow-y-auto p-4 focus:outline-none focus:ring-1 focus:ring-accent"
             >
               <div data-layout-slot="teaching">
+                <TeachingSessionPanel
+                  key={selectedPlanId}
+                  api={signedInBackend.teachingSessionApi}
+                  planId={selectedPlanId}
+                />
                 <LearningStatusPanel
                   planId={selectedPlanId}
                   generation={selectedPlanGeneration}

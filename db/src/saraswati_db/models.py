@@ -1441,3 +1441,82 @@ class PlanningJobState(Base):
         Index("ix_planning_job_states_owner_created_at", "owner_id", "created_at"),
         Index("ix_planning_job_states_owner_updated_at", "owner_id", "updated_at"),
     )
+
+
+class TeachingSession(Base):
+    """Owner-scoped bounded teaching session and its validated checkpoint."""
+    __tablename__ = "teaching_sessions"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    plan_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=text("1")
+    )
+    schema_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=text("1")
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    state_json: Mapped[str] = mapped_column(Text, nullable=False)
+    checkpoint_data: Mapped[Optional[dict[str, Any]]] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
+    session_metadata: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["owner_id", "plan_id"],
+            ["lesson_plans.owner_id", "lesson_plans.id"],
+            name="fk_teaching_sessions_plan",
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint("owner_id", "id", name="uq_teaching_sessions_owner_id_id"),
+        CheckConstraint(
+            "version >= 1 AND version <= 1000000",
+            name="ck_teaching_sessions_version_range",
+        ),
+        CheckConstraint(
+            "schema_version = 1",
+            name="ck_teaching_sessions_schema_version",
+        ),
+        CheckConstraint(
+            "status IN ('active', 'paused', 'completed', 'cancelled', 'failed')",
+            name="ck_teaching_sessions_status",
+        ),
+        CheckConstraint(
+            "length(state_json) >= 1 AND length(state_json) <= 262144",
+            name="ck_teaching_sessions_state_size",
+        ),
+        CheckConstraint(
+            "checkpoint_data IS NULL OR jsonb_typeof(checkpoint_data) = 'object'",
+            name="ck_teaching_sessions_checkpoint_object",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(session_metadata) = 'object'",
+            name="ck_teaching_sessions_metadata_object",
+        ),
+        Index("ix_teaching_sessions_owner_id", "owner_id"),
+        Index("ix_teaching_sessions_owner_plan", "owner_id", "plan_id"),
+        Index("ix_teaching_sessions_owner_status", "owner_id", "status"),
+        Index("ix_teaching_sessions_owner_updated_at", "owner_id", "updated_at"),
+    )

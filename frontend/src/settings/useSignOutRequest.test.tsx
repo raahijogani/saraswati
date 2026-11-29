@@ -26,6 +26,9 @@ function fakeBackend(): SignedInBackend {
     learnerApi: { getQualitative: vi.fn() },
     lessonPlanApi: { listLessonPlans: vi.fn() },
     lessonPlanSubgraphApi: { getSubgraph: vi.fn() },
+    teachingSessionApi: {
+      create: vi.fn(), read: vi.fn(), next: vi.fn(), answer: vi.fn(), cancel: vi.fn(), resume: vi.fn(),
+    },
     auth: { me: vi.fn(), logout: vi.fn() },
     clearAccess: vi.fn(),
   };

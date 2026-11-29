@@ -35,6 +35,10 @@ from saraswati_api.planning_job_runner import (
     PlanningExecutor,
     ProviderPlanningService,
 )
+from saraswati_api.teaching_session_routes import (
+    TeachingClient,
+    create_teaching_session_router,
+)
 
 DEFAULT_ALLOWED_ORIGINS: list[str] = ["http://localhost:5173"]
 
@@ -77,6 +81,8 @@ def create_app(
     local_planning_executor: PlanningExecutor | None = None,
     enable_ai_planning_executor: bool | None = None,
     provider_planning_service: ProviderPlanningService | None = None,
+    enable_ai_teaching_executor: bool | None = None,
+    teaching_client: TeachingClient | None = None,
 ) -> FastAPI:
     """Application factory initializing FastAPI with configured CORS and routes."""
     if enable_local_planning_executor is None:
@@ -125,6 +131,25 @@ def create_app(
     else:
         configured_provider_service = None
 
+    if enable_ai_teaching_executor is None:
+        teaching_setting = os.getenv("SARASWATI_ENABLE_AI_TEACHING_EXECUTOR", "0")
+        if teaching_setting not in ("0", "1"):
+            raise ValueError(
+                "SARASWATI_ENABLE_AI_TEACHING_EXECUTOR must be 0 or 1"
+            )
+        teaching_enabled = teaching_setting == "1"
+    elif type(enable_ai_teaching_executor) is bool:
+        teaching_enabled = enable_ai_teaching_executor
+    else:
+        raise ValueError("enable_ai_teaching_executor must be a bool")
+    if teaching_enabled and not ai_executor_enabled:
+        raise ValueError("AI teaching requires AI planning to be enabled")
+    owned_teaching_client: ChatCompletionClient | None = None
+    configured_teaching_client: TeachingClient | None = teaching_client
+    if teaching_enabled and configured_teaching_client is None:
+        owned_teaching_client = ChatCompletionClient(load_chat_config_from_env())
+        configured_teaching_client = owned_teaching_client
+
     if allowed_origins is None:
         origins = parse_allowed_origins(os.getenv("SARASWATI_ALLOWED_ORIGINS"))
     else:
@@ -147,6 +172,8 @@ def create_app(
                 app.state.auth_runtime = None
                 if configured_provider_service is not None:
                     await configured_provider_service.aclose()
+                if owned_teaching_client is not None:
+                    await owned_teaching_client.aclose()
 
     application = FastAPI(
         title="Saraswati API",
@@ -257,6 +284,13 @@ def create_app(
         create_artifact_router(
             require_principal=application.state.auth_principal_dependency,
             get_session_factory=get_session_factory,
+        )
+    )
+    application.include_router(
+        create_teaching_session_router(
+            require_principal=application.state.auth_principal_dependency,
+            get_session_factory=get_session_factory,
+            chat_client=configured_teaching_client,
         )
     )
 

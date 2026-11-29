@@ -90,8 +90,10 @@ With `SARASWATI_ENABLE_AI_PLANNING_EXECUTOR=1` and valid `SARASWATI_AI_*`
 settings, an OpenAI-compatible provider proposes a strictly validated lesson
 plan and prerequisite graph, and the desktop polls until completion. The local
 `SARASWATI_ENABLE_LOCAL_PLANNING_EXECUTOR=1` mode remains a deterministic smoke
-fallback. Provider-backed source grounding, interactive teaching and assessment
-loops, artifact generation, and live search execution remain under development.
+fallback. With `SARASWATI_ENABLE_AI_TEACHING_EXECUTOR=1`, the app can also
+start owner-scoped grounded teaching sessions, validate provider teaching turns,
+evaluate bounded quizzes, and persist learner observations. Artifact generation,
+visualization execution, and source-grounded web retrieval remain under development.
 
 Verification includes host DOM tests with fake network responses, a same-origin
 browser smoke test with mocked responses, native HTTP client loopback test suites,

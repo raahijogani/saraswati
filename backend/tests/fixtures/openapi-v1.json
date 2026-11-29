@@ -1030,6 +1030,33 @@
         "title": "CreatePlanningJobRequest",
         "type": "object"
       },
+      "CreateTeachingSessionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "plan_id": {
+            "format": "uuid",
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "weak_dimension_focus": {
+            "default": "conceptual_intuition",
+            "enum": [
+              "recognition",
+              "conceptual_intuition",
+              "formal_derivation",
+              "problem_solving",
+              "retention"
+            ],
+            "title": "Weak Dimension Focus",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan_id"
+        ],
+        "title": "CreateTeachingSessionRequest",
+        "type": "object"
+      },
       "DocumentErrorResponse": {
         "additionalProperties": false,
         "description": "Structured error response for document endpoints.",
@@ -1226,6 +1253,19 @@
           "truncated"
         ],
         "title": "GraphTraversalResponse",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
         "type": "object"
       },
       "LearnerDimensionResponse": {
@@ -1459,6 +1499,38 @@
           "target_concept_id"
         ],
         "title": "LessonPlanSummaryResponse",
+        "type": "object"
+      },
+      "NextTeachingTurnRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "assessment_format": {
+            "anyOf": [
+              {
+                "enum": [
+                  "multiple_choice",
+                  "free_response"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assessment Format"
+          },
+          "turn_kind": {
+            "default": "teaching",
+            "enum": [
+              "teaching",
+              "probe",
+              "quiz"
+            ],
+            "title": "Turn Kind",
+            "type": "string"
+          }
+        },
+        "title": "NextTeachingTurnRequest",
         "type": "object"
       },
       "PausePlanningJobRequest": {
@@ -2117,6 +2189,179 @@
           }
         },
         "title": "SafeProgressResponse",
+        "type": "object"
+      },
+      "SubmitTeachingAnswerRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Answer",
+            "type": "string"
+          },
+          "reasoning": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning"
+          }
+        },
+        "required": [
+          "answer"
+        ],
+        "title": "SubmitTeachingAnswerRequest",
+        "type": "object"
+      },
+      "TeachingAnswerResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "learner_update": {
+            "additionalProperties": true,
+            "title": "Learner Update",
+            "type": "object"
+          },
+          "session": {
+            "$ref": "#/components/schemas/TeachingSessionResponse"
+          }
+        },
+        "required": [
+          "session",
+          "learner_update"
+        ],
+        "title": "TeachingAnswerResponse",
+        "type": "object"
+      },
+      "TeachingOperationResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "outcome": {
+            "additionalProperties": true,
+            "title": "Outcome",
+            "type": "object"
+          },
+          "session": {
+            "$ref": "#/components/schemas/TeachingSessionResponse"
+          }
+        },
+        "required": [
+          "session",
+          "outcome"
+        ],
+        "title": "TeachingOperationResponse",
+        "type": "object"
+      },
+      "TeachingSessionResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "current_node_id": {
+            "format": "uuid",
+            "title": "Current Node Id",
+            "type": "string"
+          },
+          "last_outcome": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Outcome"
+          },
+          "plan_id": {
+            "format": "uuid",
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "planned_node_sequence": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Planned Node Sequence",
+            "type": "array"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "turns": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Turns",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "session_id",
+          "version",
+          "plan_id",
+          "status",
+          "current_node_id",
+          "planned_node_sequence",
+          "turns"
+        ],
+        "title": "TeachingSessionResponse",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
         "type": "object"
       }
     }
@@ -5592,6 +5837,277 @@
         "summary": "Resume Job Endpoint",
         "tags": [
           "planning-jobs"
+        ]
+      }
+    },
+    "/api/v1/teaching-sessions": {
+      "post": {
+        "operationId": "create_session_api_v1_teaching_sessions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTeachingSessionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeachingSessionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Session",
+        "tags": [
+          "teaching-sessions"
+        ]
+      }
+    },
+    "/api/v1/teaching-sessions/{session_id}": {
+      "get": {
+        "operationId": "read_session_api_v1_teaching_sessions__session_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeachingSessionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Session",
+        "tags": [
+          "teaching-sessions"
+        ]
+      }
+    },
+    "/api/v1/teaching-sessions/{session_id}/answers": {
+      "post": {
+        "operationId": "submit_answer_api_v1_teaching_sessions__session_id__answers_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitTeachingAnswerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeachingAnswerResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Answer",
+        "tags": [
+          "teaching-sessions"
+        ]
+      }
+    },
+    "/api/v1/teaching-sessions/{session_id}/cancel": {
+      "post": {
+        "operationId": "cancel_session_api_v1_teaching_sessions__session_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeachingOperationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Session",
+        "tags": [
+          "teaching-sessions"
+        ]
+      }
+    },
+    "/api/v1/teaching-sessions/{session_id}/resume": {
+      "post": {
+        "operationId": "resume_session_api_v1_teaching_sessions__session_id__resume_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeachingSessionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resume Session",
+        "tags": [
+          "teaching-sessions"
+        ]
+      }
+    },
+    "/api/v1/teaching-sessions/{session_id}/turns": {
+      "post": {
+        "operationId": "next_turn_api_v1_teaching_sessions__session_id__turns_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NextTeachingTurnRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeachingOperationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Next Turn",
+        "tags": [
+          "teaching-sessions"
         ]
       }
     },
