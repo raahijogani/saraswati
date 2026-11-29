@@ -73,6 +73,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Artifacts */
+        get: operations["list_artifacts_api_v1_artifacts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/artifacts/{row_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Artifact */
+        get: operations["get_artifact_api_v1_artifacts__row_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/bootstrap": {
         parameters: {
             query?: never;
@@ -583,6 +617,69 @@ export interface components {
             output_tokens?: number | null;
             /** Total Tokens */
             total_tokens?: number | null;
+        };
+        /**
+         * ArtifactErrorResponse
+         * @description Structured error response for artifact endpoints.
+         */
+        ArtifactErrorResponse: {
+            /**
+             * Detail
+             * @enum {string}
+             */
+            detail: "Invalid artifact request" | "Authentication required" | "Authentication unavailable" | "Artifact not found" | "Artifact unavailable";
+        };
+        /**
+         * ArtifactMetadataResponse
+         * @description Safe public projection of one artifact version.
+         */
+        ArtifactMetadataResponse: {
+            /**
+             * Artifact Id
+             * Format: uuid
+             */
+            artifact_id: string;
+            /** Byte Size */
+            byte_size: number;
+            /** Concept Id */
+            concept_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Lesson Plan Id */
+            lesson_plan_id: string | null;
+            /** Media Type */
+            media_type: string;
+            /** Session Id */
+            session_id: string | null;
+            /** Source Type */
+            source_type: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Version */
+            version: number;
+        };
+        /**
+         * ArtifactPageResponse
+         * @description Paginated collection of artifact metadata projections.
+         */
+        ArtifactPageResponse: {
+            /** Items */
+            items: components["schemas"]["ArtifactMetadataResponse"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
         };
         /**
          * AuthBootstrapRequest
@@ -1704,6 +1801,160 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentJobErrorResponse"];
+                };
+            };
+        };
+    };
+    list_artifacts_api_v1_artifacts_get: {
+        parameters: {
+            query?: {
+                /** @description Maximum number of artifact metadata rows to return. */
+                limit?: number;
+                /** @description Opaque keyset cursor from a previous page. */
+                cursor?: string;
+                /** @description Canonical row UUID keyset boundary. */
+                after_id?: string;
+                /** @description Filter by artifact series UUID. */
+                artifact_id?: string;
+                /** @description Filter by associated concept UUID. */
+                concept_id?: string;
+                /** @description Filter by associated session UUID. */
+                session_id?: string;
+                /** @description Filter by associated lesson-plan UUID. */
+                lesson_plan_id?: string;
+                /** @description Filter by artifact kind. */
+                kind?: string;
+                /** @description Filter by media type. */
+                media_type?: string;
+                /** @description Filter by source type. */
+                source_type?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactPageResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactErrorResponse"];
+                };
+            };
+        };
+    };
+    get_artifact_api_v1_artifacts__row_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical lowercase UUID of an exact artifact version row. */
+                row_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactMetadataResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactErrorResponse"];
                 };
             };
         };
