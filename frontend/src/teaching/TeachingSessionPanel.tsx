@@ -8,7 +8,9 @@ import type {
   TeachingTurnKind,
   TeachingAssessmentFormat,
   TeachingLearnerUpdate,
+  TeachingArtifactResult,
 } from '../api/teachingSessions';
+import { ArtifactReferencePanel, type ArtifactReference } from '../artifacts/ArtifactReferencePanel';
 
 interface TeachingSessionPanelProps {
   readonly api: TeachingSessionApi;
@@ -50,6 +52,10 @@ export function TeachingSessionPanel({ api, planId }: TeachingSessionPanelProps)
   const [learnerUpdate, setLearnerUpdate] = useState<TeachingLearnerUpdate | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
+  const [artifactResult, setArtifactResult] = useState<TeachingArtifactResult | null>(null);
+  const [artifactBusy, setArtifactBusy] = useState(false);
+  const [artifactError, setArtifactError] = useState(false);
+  const [renderAnimation, setRenderAnimation] = useState(false);
   const requestRef = useRef<AbortController | null>(null);
   const scopeRef = useRef(Symbol());
 
@@ -63,6 +69,10 @@ export function TeachingSessionPanel({ api, planId }: TeachingSessionPanelProps)
     setLearnerUpdate(null);
     setBusy(false);
     setError(false);
+    setArtifactResult(null);
+    setArtifactBusy(false);
+    setArtifactError(false);
+    setRenderAnimation(false);
     return () => {
       if (scopeRef.current === scope) scopeRef.current = Symbol();
       requestRef.current?.abort();
@@ -130,6 +140,74 @@ export function TeachingSessionPanel({ api, planId }: TeachingSessionPanelProps)
     }
   };
 
+  const requestArtifact = async () => {
+    if (
+      busy ||
+      artifactBusy ||
+      session === null ||
+      currentTurn === null ||
+      api.generateArtifact === undefined
+    ) return;
+    setArtifactBusy(true);
+    setArtifactError(false);
+    const scope = scopeRef.current;
+    const controller = new AbortController();
+    requestRef.current = controller;
+    try {
+      const result = await api.generateArtifact(
+        session.session_id,
+        currentTurn.turn_id,
+        session.version,
+        renderAnimation,
+        controller.signal,
+      );
+      if (scopeRef.current !== scope || controller.signal.aborted) return;
+      setArtifactResult(result);
+    } catch {
+      if (scopeRef.current === scope && !controller.signal.aborted) setArtifactError(true);
+    } finally {
+      if (scopeRef.current === scope) setArtifactBusy(false);
+      if (requestRef.current === controller) requestRef.current = null;
+    }
+  };
+
+  const artifactReference: ArtifactReference | null =
+    artifactResult?.status === 'completed' && artifactResult.artifact !== null && artifactResult.plot !== null
+      ? {
+          id: artifactResult.artifact.artifact_id,
+          kind: artifactResult.plot.type === 'diagram' ? 'diagram' : 'plot',
+          title: artifactResult.plot.title ?? 'Generated visualization',
+          generation: scopeRef.current,
+          plot: artifactResult.plot,
+        }
+      : null;
+  const artifactStatus =
+    artifactError
+      ? 'Visualization unavailable. No provider details or source payload were retained.'
+      : artifactBusy
+        ? renderAnimation
+          ? 'Generating a bounded, source-grounded visualization and requesting bounded animation rendering.'
+          : 'Generating a bounded, source-grounded visualization.'
+        : artifactResult?.status === 'paused'
+          ? artifactResult.reason === 'sources_needed'
+            ? 'Visualization paused: approved source citations are required.'
+            : 'Visualization paused: provider-backed artifact generation is disabled.'
+          : artifactResult?.status === 'unavailable'
+            ? 'Visualization unavailable. No artifact was generated.'
+            : artifactResult?.status === 'cancelled'
+              ? 'Visualization rendering was cancelled; no artifact was stored.'
+              : artifactResult?.status === 'completed'
+                ? artifactResult.render_status === 'unavailable'
+                  ? 'Validated declarative visualization is available; animation rendering is unavailable for this artifact or is not configured.'
+                  : artifactResult.render_status === 'timed_out'
+                    ? 'Validated declarative visualization is available; bounded animation rendering timed out.'
+                    : artifactResult.render_status === 'failed'
+                      ? 'Validated declarative visualization is available; animation rendering failed safely.'
+                      : artifactResult.render_status === 'completed'
+                        ? 'Validated declarative visualization is available; rendering completed, but animation media is not served here.'
+                        : 'Validated declarative visualization is available.'
+                : 'No visualization requested.';
+
   const isPaused = session?.status === 'paused';
   const canResume = isPaused && session?.last_outcome?.is_resumable === true;
 
@@ -177,6 +255,37 @@ export function TeachingSessionPanel({ api, planId }: TeachingSessionPanelProps)
               )}
             </article>
           )}
+          {currentTurn !== null &&
+            currentTurn.citations.some((citation) => citation.is_approved) &&
+            api.generateArtifact !== undefined && (
+              <div className="flex flex-col gap-2 border-t border-foreground/20 pt-3">
+                <p role="status" aria-live="polite" aria-atomic="true" className="text-xs text-foreground/70">
+                  {artifactStatus}
+                </p>
+                <label className="flex items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={renderAnimation}
+                    onChange={(event) => setRenderAnimation(event.currentTarget.checked)}
+                  />
+                  Request bounded animation rendering when supported
+                </label>
+                <button
+                  type="button"
+                  disabled={busy || artifactBusy}
+                  onClick={() => void requestArtifact()}
+                  className={`${BUTTON_CLASS} self-start`}
+                >
+                  {artifactBusy ? 'Generating visualization…' : 'Create visualization from this turn'}
+                </button>
+                {artifactReference !== null && (
+                  <ArtifactReferencePanel
+                    generation={scopeRef.current}
+                    references={[artifactReference]}
+                  />
+                )}
+              </div>
+            )}
           {canAnswer && (
             <form onSubmit={submitAnswer} className="flex flex-col gap-2">
               <label htmlFor={answerId} className="text-xs font-bold">Your answer</label>

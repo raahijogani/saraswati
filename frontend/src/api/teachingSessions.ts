@@ -1,4 +1,5 @@
 import { ApiTransportError, type ApiTransport, type ApiRequestOptions } from './transport';
+import { validatePlotPayload, type ValidatedSafePlotPayload } from '../artifacts/SafePlotRenderer';
 
 export type TeachingTurnKind = 'teaching' | 'probe' | 'quiz';
 export type TeachingOutcomeStatus =
@@ -64,6 +65,42 @@ export interface TeachingLearnerUpdate {
   readonly is_correct: boolean;
 }
 
+export interface TeachingArtifactMetadata {
+  readonly id: string;
+  readonly artifact_id: string;
+  readonly version: number;
+  readonly kind: string;
+  readonly media_type: string;
+  readonly byte_size: number;
+  readonly source_type: string;
+  readonly concept_id: string | null;
+  readonly session_id: string | null;
+  readonly lesson_plan_id: string | null;
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
+export interface TeachingArtifactResult {
+  readonly status: 'completed' | 'paused' | 'unavailable' | 'cancelled';
+  readonly reason:
+    | 'none'
+    | 'executor_disabled'
+    | 'sources_needed'
+    | 'provider_unavailable'
+    | 'invalid_provider_output'
+    | 'render_cancelled';
+  readonly render_status:
+    | 'not_requested'
+    | 'unavailable'
+    | 'completed'
+    | 'timed_out'
+    | 'cancelled'
+    | 'failed';
+  readonly artifact: TeachingArtifactMetadata | null;
+  readonly plot: ValidatedSafePlotPayload | null;
+  readonly provenance: readonly string[];
+}
+
 export interface TeachingSessionApi {
   create(planId: string, signal?: AbortSignal): Promise<TeachingSession>;
   read(sessionId: string, signal?: AbortSignal): Promise<TeachingSession>;
@@ -81,6 +118,13 @@ export interface TeachingSessionApi {
   ): Promise<{ readonly session: TeachingSession; readonly learner_update: TeachingLearnerUpdate }>;
   cancel(sessionId: string, signal?: AbortSignal): Promise<TeachingOperation>;
   resume(sessionId: string, signal?: AbortSignal): Promise<TeachingSession>;
+  generateArtifact?(
+    sessionId: string,
+    turnId: string,
+    expectedSessionVersion: number,
+    renderAnimation?: boolean,
+    signal?: AbortSignal,
+  ): Promise<TeachingArtifactResult>;
 }
 
 const SESSION_PATH = '/api/v1/teaching-sessions';
@@ -289,6 +333,139 @@ function validateId(value: unknown): string {
   return value;
 }
 
+function plotShapeIsAllowlisted(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const allowedTop = value.type === 'diagram'
+    ? ['type', 'title', 'description', 'altText', 'ariaLabel', 'nodes', 'edges', 'provenance']
+    : ['type', 'title', 'description', 'altText', 'ariaLabel', 'xAxis', 'yAxis', 'series', 'provenance'];
+  if (Reflect.ownKeys(value).some((key) => typeof key !== 'string' || !allowedTop.includes(key))) return false;
+  const only = (item: unknown, keys: readonly string[]) =>
+    isRecord(item) && Reflect.ownKeys(item).every((key) => typeof key === 'string' && keys.includes(key));
+  const provenance = value.provenance;
+  if (
+    provenance !== undefined &&
+    (!Array.isArray(provenance) ||
+      provenance.some((item) => !only(item, ['id', 'label', 'url', 'title', 'description'])))
+  ) return false;
+  if (value.type === 'diagram') {
+    return (
+      Array.isArray(value.nodes) &&
+      value.nodes.every((node) => only(node, ['id', 'label', 'x', 'y', 'color', 'shape'])) &&
+      (value.edges === undefined ||
+        (Array.isArray(value.edges) &&
+          value.edges.every((edge) => only(edge, ['id', 'from', 'to', 'label', 'color', 'directed']))))
+    );
+  }
+  return (
+    Array.isArray(value.series) &&
+    value.series.every((series) =>
+      only(series, ['id', 'name', 'type', 'color', 'points']) &&
+      Array.isArray(series.points) &&
+      series.points.every((point: unknown) => only(point, ['x', 'y', 'label'])),
+    ) &&
+    (value.xAxis === undefined || only(value.xAxis, ['title', 'min', 'max', 'unit'])) &&
+    (value.yAxis === undefined || only(value.yAxis, ['title', 'min', 'max', 'unit']))
+  );
+}
+
+function validateTeachingArtifact(value: unknown, sessionId: string): TeachingArtifactResult {
+  try {
+    if (
+      !isRecord(value) ||
+      !exactKeys(value, ['status', 'reason', 'render_status', 'artifact', 'plot', 'provenance']) ||
+      !['completed', 'paused', 'unavailable', 'cancelled'].includes(String(value.status)) ||
+      !['none', 'executor_disabled', 'sources_needed', 'provider_unavailable', 'invalid_provider_output', 'render_cancelled'].includes(String(value.reason)) ||
+      !['not_requested', 'unavailable', 'completed', 'timed_out', 'cancelled', 'failed'].includes(String(value.render_status)) ||
+      !Array.isArray(value.provenance) ||
+      value.provenance.length > 8 ||
+      value.provenance.some((id: unknown) => !isString(id, 1, 255))
+    ) {
+      throw new ApiTransportError('protocol');
+    }
+
+    if (value.status !== 'completed') {
+      if (value.artifact !== null || value.plot !== null || value.provenance.length !== 0) {
+        throw new ApiTransportError('protocol');
+      }
+      return {
+        status: value.status as TeachingArtifactResult['status'],
+        reason: value.reason as TeachingArtifactResult['reason'],
+        render_status: value.render_status as TeachingArtifactResult['render_status'],
+        artifact: null,
+        plot: null,
+        provenance: [],
+      };
+    }
+
+    const rawArtifact = value.artifact;
+    if (
+      !isRecord(rawArtifact) ||
+      !exactKeys(rawArtifact, [
+        'id', 'artifact_id', 'version', 'kind', 'media_type', 'byte_size',
+        'source_type', 'concept_id', 'session_id', 'lesson_plan_id',
+        'created_at', 'updated_at',
+      ]) ||
+      !isUuid(rawArtifact.id) ||
+      !isUuid(rawArtifact.artifact_id) ||
+      rawArtifact.kind !== 'visualization' ||
+      rawArtifact.media_type !== 'application/json' ||
+      rawArtifact.source_type !== 'generated' ||
+      rawArtifact.session_id !== sessionId ||
+      typeof rawArtifact.version !== 'number' ||
+      !Number.isSafeInteger(rawArtifact.version) ||
+      rawArtifact.version < 1 ||
+      typeof rawArtifact.byte_size !== 'number' ||
+      !Number.isSafeInteger(rawArtifact.byte_size) ||
+      rawArtifact.byte_size < 1 ||
+      (rawArtifact.concept_id !== null && !isUuid(rawArtifact.concept_id)) ||
+      (rawArtifact.lesson_plan_id !== null && !isUuid(rawArtifact.lesson_plan_id)) ||
+      typeof rawArtifact.created_at !== 'string' ||
+      !Number.isFinite(Date.parse(rawArtifact.created_at)) ||
+      typeof rawArtifact.updated_at !== 'string' ||
+      !Number.isFinite(Date.parse(rawArtifact.updated_at))
+    ) {
+      throw new ApiTransportError('protocol');
+    }
+    if (!plotShapeIsAllowlisted(value.plot)) throw new ApiTransportError('protocol');
+    const validatedPlot = validatePlotPayload(value.plot);
+    if (!validatedPlot.isValid || validatedPlot.payload.type === undefined) {
+      throw new ApiTransportError('protocol');
+    }
+    const plotCitationIds = validatedPlot.payload.provenance.map((item) => item.id);
+    const provenanceIds = value.provenance as readonly unknown[];
+    if (
+      plotCitationIds.length !== provenanceIds.length ||
+      plotCitationIds.some((id, index) => id !== provenanceIds[index])
+    ) {
+      throw new ApiTransportError('protocol');
+    }
+    return {
+      status: 'completed',
+      reason: value.reason as TeachingArtifactResult['reason'],
+      render_status: value.render_status as TeachingArtifactResult['render_status'],
+      artifact: {
+        id: rawArtifact.id,
+        artifact_id: rawArtifact.artifact_id,
+        version: rawArtifact.version,
+        kind: rawArtifact.kind,
+        media_type: rawArtifact.media_type,
+        byte_size: rawArtifact.byte_size,
+        source_type: rawArtifact.source_type,
+        concept_id: rawArtifact.concept_id,
+        session_id: rawArtifact.session_id,
+        lesson_plan_id: rawArtifact.lesson_plan_id,
+        created_at: rawArtifact.created_at,
+        updated_at: rawArtifact.updated_at,
+      },
+      plot: validatedPlot.payload,
+      provenance: [...value.provenance],
+    };
+  } catch (error) {
+    if (error instanceof ApiTransportError) throw error;
+    throw new ApiTransportError('protocol');
+  }
+}
+
 export function createTeachingSessionApi(transport: ApiTransport): TeachingSessionApi {
   if (transport === null || typeof transport !== 'object' || typeof transport.request !== 'function') {
     throw new ApiTransportError('configuration');
@@ -346,6 +523,31 @@ export function createTeachingSessionApi(transport: ApiTransport): TeachingSessi
       validateId(sessionId);
       return validateSession(
         await send(`${SESSION_PATH}/${sessionId}/resume`, 'POST', {}, signal),
+      );
+    },
+    async generateArtifact(sessionId, turnId, expectedSessionVersion, renderAnimation = false, signal) {
+      validateId(sessionId);
+      validateId(turnId);
+      if (
+        typeof expectedSessionVersion !== 'number' ||
+        !Number.isSafeInteger(expectedSessionVersion) ||
+        expectedSessionVersion < 1 ||
+        typeof renderAnimation !== 'boolean'
+      ) {
+        throw new ApiTransportError('configuration');
+      }
+      return validateTeachingArtifact(
+        await send(
+          `${SESSION_PATH}/${sessionId}/turns/artifacts`,
+          'POST',
+          {
+            turn_id: turnId,
+            expected_session_version: expectedSessionVersion,
+            render_animation: renderAnimation,
+          },
+          signal,
+        ),
+        sessionId,
       );
     },
   };

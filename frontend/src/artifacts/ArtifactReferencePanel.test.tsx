@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ArtifactReferencePanel, type ArtifactReference } from './ArtifactReferencePanel';
 
@@ -36,5 +36,25 @@ describe('ArtifactReferencePanel', () => {
     render(<ArtifactReferencePanel generation={generation} references={[video]} />);
     fireEvent.click(screen.getByRole('button', { name: /notes/i }));
     expect(screen.getByText(/unavailable or requires a supported typed payload/i)).toBeInTheDocument();
+  });
+
+  it('renders validated diagram artifacts accessibly', () => {
+    const diagram: ArtifactReference = {
+      ...doc,
+      id: '550e8400-e29b-41d4-a716-446655440004',
+      kind: 'diagram',
+      title: 'Prerequisite graph',
+      plot: {
+        type: 'diagram',
+        title: 'Prerequisite graph',
+        nodes: [{ id: 'input', label: 'Input' }],
+        edges: [],
+        provenance: [],
+      },
+    };
+    render(<ArtifactReferencePanel generation={generation} references={[diagram]} />);
+    fireEvent.click(screen.getByRole('button', { name: /prerequisite graph/i }));
+    expect(screen.getByRole('region', { name: 'Prerequisite graph' })).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Prerequisite graph' })).getAllByText('Input').length).toBeGreaterThan(0);
   });
 });

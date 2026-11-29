@@ -1202,6 +1202,32 @@
         "title": "EdgeType",
         "type": "string"
       },
+      "GenerateTeachingArtifactRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_session_version": {
+            "minimum": 1.0,
+            "title": "Expected Session Version",
+            "type": "integer"
+          },
+          "render_animation": {
+            "default": false,
+            "title": "Render Animation",
+            "type": "boolean"
+          },
+          "turn_id": {
+            "format": "uuid",
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id",
+          "expected_session_version"
+        ],
+        "title": "GenerateTeachingArtifactRequest",
+        "type": "object"
+      },
       "GraphErrorResponse": {
         "additionalProperties": false,
         "description": "Structured error response for graph read endpoints.",
@@ -2236,6 +2262,82 @@
           "learner_update"
         ],
         "title": "TeachingAnswerResponse",
+        "type": "object"
+      },
+      "TeachingArtifactResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactMetadataResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plot": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plot"
+          },
+          "provenance": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Provenance",
+            "type": "array"
+          },
+          "reason": {
+            "enum": [
+              "none",
+              "executor_disabled",
+              "sources_needed",
+              "provider_unavailable",
+              "invalid_provider_output",
+              "render_cancelled"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "render_status": {
+            "enum": [
+              "not_requested",
+              "unavailable",
+              "completed",
+              "timed_out",
+              "cancelled",
+              "failed"
+            ],
+            "title": "Render Status",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "completed",
+              "paused",
+              "unavailable",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "reason",
+          "render_status"
+        ],
+        "title": "TeachingArtifactResponse",
         "type": "object"
       },
       "TeachingOperationResponse": {
@@ -6106,6 +6208,58 @@
           }
         },
         "summary": "Next Turn",
+        "tags": [
+          "teaching-sessions"
+        ]
+      }
+    },
+    "/api/v1/teaching-sessions/{session_id}/turns/artifacts": {
+      "post": {
+        "operationId": "generate_turn_artifact_api_v1_teaching_sessions__session_id__turns_artifacts_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateTeachingArtifactRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeachingArtifactResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Generate Turn Artifact",
         "tags": [
           "teaching-sessions"
         ]

@@ -160,7 +160,7 @@ Tested contracts: [tests/test_graph_app.py](tests/test_graph_app.py), [tests/tes
 - `SARASWATI_ENABLE_AI_PLANNING_EXECUTOR=1` uses the configured OpenAI-compatible `SARASWATI_AI_*` provider settings, validates a bounded strict-JSON plan response, and persists owner-scoped AI-proposed concepts/edges and plan metadata.
 - `SARASWATI_ENABLE_AI_TEACHING_EXECUTOR=1` additionally enables owner-scoped grounded teaching sessions, strict provider turn validation, deterministic quiz evaluation, and bounded learner observations. It requires AI planning and pauses truthfully when approved document evidence is unavailable.
 
-All executor flags default to `0`; planning and teaching flags cannot be enabled inconsistently. The default remains queued-only when neither is enabled. Source-grounded web retrieval, artifact generation, and visualization execution remain separate follow-up runtime slices.
+All executor flags default to `0`; planning, teaching, and artifact flags cannot be enabled inconsistently. The default remains queued-only when neither is enabled. Artifact generation currently supports only validated declarative plot/diagram metadata; source-grounded web retrieval and configured Manim animation execution remain unavailable follow-up runtime slices.
 
 The lesson-plan catalog and subgraph endpoints require a valid Bearer session and use only its owner ID. Success and handler-generated error responses include `Cache-Control: no-store` and `Pragma: no-cache`; authentication errors use the same headers.
 
@@ -186,7 +186,7 @@ Returns a keyset-paginated collection of lightweight lesson plan summaries owned
     "next_cursor": "v1.ERERERERQRGBEREREREREQ"
   }
   ```
-  Lesson plan items are lightweight catalog summaries containing only `id`, `title`, and `target_concept_id`. Detailed curricula, teaching/assessment turns, general lesson-plan mutation endpoints, and provider-backed generative lesson planning are not shipped or mounted. The opt-in local executor creates only the bounded placeholder records described above.
+  Lesson plan items are lightweight catalog summaries containing only `id`, `title`, and `target_concept_id`; teaching sessions are accessed through the dedicated opt-in teaching routes. General lesson-plan mutation endpoints remain unmounted. Provider-backed artifact requests return only validated declarative plot/diagram metadata, while configured Manim animation execution remains unavailable.
 - **Error Responses**:
   - **400 Bad Request** (`{"detail": "Invalid lesson-plan request"}`): Malformed query strings, raw query strings exceeding 256 bytes, unexpected or duplicate query keys, non-canonical decimals or bounds violations on `limit`, or malformed/invalid cursors.
   - **401 Unauthorized** (`{"detail": "Authentication required"}`): Missing, invalid, or revoked session token; includes `WWW-Authenticate: Bearer`.

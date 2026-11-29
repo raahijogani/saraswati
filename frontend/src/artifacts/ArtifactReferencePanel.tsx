@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { SafePlotRenderer, isSafeUrl, type SafePlotPayload } from './SafePlotRenderer';
+import {
+  SafePlotRenderer,
+  isSafeUrl,
+  validatePlotPayload,
+  type SafePlotPayload,
+} from './SafePlotRenderer';
 
 const MAX_REFERENCES = 24;
 const MAX_TEXT = 128_000;
@@ -27,6 +32,12 @@ function safeReference(reference: ArtifactReference, generation: symbol): boolea
   if (reference.generation !== generation || reference.id.length < 1 || reference.id.length > 128) return false;
   if (reference.title.length < 1 || reference.title.length > 256) return false;
   if (reference.url !== undefined && !isSafeUrl(reference.url)) return false;
+  if (reference.kind === 'plot' || reference.kind === 'diagram') {
+    if (reference.plot === undefined) return true;
+    const validated = validatePlotPayload(reference.plot);
+    if (!validated.isValid) return false;
+    if ((reference.kind === 'diagram') !== (validated.payload.type === 'diagram')) return false;
+  }
   if (reference.kind === 'document') {
     if (reference.documentMediaType === undefined) return false;
     if (reference.content !== undefined && reference.content.byteLength > 1_048_576) return false;
@@ -88,7 +99,7 @@ export function ArtifactReferencePanel({ generation, references, onClose }: Arti
           <div aria-live="polite" className="min-h-20 border border-dashed border-foreground/20 p-3 text-xs">
             {selected === null ? 'Select a reference to open it.' : selected.kind === 'document' && text !== null ? (
               <pre className="max-h-80 overflow-auto whitespace-pre-wrap">{text}</pre>
-            ) : selected.kind === 'plot' && selected.plot !== undefined ? (
+            ) : (selected.kind === 'plot' || selected.kind === 'diagram') && selected.plot !== undefined ? (
               <SafePlotRenderer payload={selected.plot} />
             ) : (
               <p role="status">This reference is unavailable or requires a supported typed payload.</p>

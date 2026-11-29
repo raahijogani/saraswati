@@ -14,6 +14,7 @@ from saraswati_api.ai.config import load_chat_config_from_env
 from saraswati_api.agent_job_event_routes import create_agent_job_event_router
 from saraswati_api.agent_job_routes import create_agent_job_router
 from saraswati_api.artifact_routes import create_artifact_router
+from saraswati_api.artifact_spec_service import ProviderArtifactSpecService
 from saraswati_api.auth.config import AuthSettings
 from saraswati_api.auth.routes import build_auth_dependency, create_auth_router
 from saraswati_api.auth.runtime import AuthRuntime, auth_runtime_context
@@ -83,6 +84,8 @@ def create_app(
     provider_planning_service: ProviderPlanningService | None = None,
     enable_ai_teaching_executor: bool | None = None,
     teaching_client: TeachingClient | None = None,
+    enable_ai_artifact_executor: bool | None = None,
+    artifact_spec_service: ProviderArtifactSpecService | None = None,
 ) -> FastAPI:
     """Application factory initializing FastAPI with configured CORS and routes."""
     if enable_local_planning_executor is None:
@@ -150,6 +153,28 @@ def create_app(
         owned_teaching_client = ChatCompletionClient(load_chat_config_from_env())
         configured_teaching_client = owned_teaching_client
 
+    if enable_ai_artifact_executor is None:
+        artifact_setting = os.getenv("SARASWATI_ENABLE_AI_ARTIFACT_EXECUTOR", "0")
+        if artifact_setting not in ("0", "1"):
+            raise ValueError("SARASWATI_ENABLE_AI_ARTIFACT_EXECUTOR must be 0 or 1")
+        artifact_enabled = artifact_setting == "1"
+    elif type(enable_ai_artifact_executor) is bool:
+        artifact_enabled = enable_ai_artifact_executor
+    else:
+        raise ValueError("enable_ai_artifact_executor must be a bool")
+    if artifact_spec_service is not None and not artifact_enabled:
+        raise ValueError("Artifact specification service requires AI artifact generation")
+    if artifact_enabled and not teaching_enabled:
+        raise ValueError("AI artifact generation requires AI teaching to be enabled")
+    owned_artifact_client: ChatCompletionClient | None = None
+    configured_artifact_service = artifact_spec_service
+    if artifact_enabled and configured_artifact_service is None:
+        artifact_client = configured_teaching_client
+        if artifact_client is None:
+            owned_artifact_client = ChatCompletionClient(load_chat_config_from_env())
+            artifact_client = owned_artifact_client
+        configured_artifact_service = ProviderArtifactSpecService(artifact_client)
+
     if allowed_origins is None:
         origins = parse_allowed_origins(os.getenv("SARASWATI_ALLOWED_ORIGINS"))
     else:
@@ -174,6 +199,8 @@ def create_app(
                     await configured_provider_service.aclose()
                 if owned_teaching_client is not None:
                     await owned_teaching_client.aclose()
+                if owned_artifact_client is not None:
+                    await owned_artifact_client.aclose()
 
     application = FastAPI(
         title="Saraswati API",
@@ -291,6 +318,8 @@ def create_app(
             require_principal=application.state.auth_principal_dependency,
             get_session_factory=get_session_factory,
             chat_client=configured_teaching_client,
+            artifact_spec_service=configured_artifact_service,
+            enable_ai_artifact_executor=artifact_enabled,
         )
     )
 

@@ -556,6 +556,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/teaching-sessions/{session_id}/turns/artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Generate Turn Artifact */
+        post: operations["generate_turn_artifact_api_v1_teaching_sessions__session_id__turns_artifacts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -1071,6 +1088,21 @@ export interface components {
          * @enum {string}
          */
         EdgeType: "prerequisite_of" | "implies" | "derived_from" | "generalizes" | "analogous_to" | "applied_in";
+        /** GenerateTeachingArtifactRequest */
+        GenerateTeachingArtifactRequest: {
+            /** Expected Session Version */
+            expected_session_version: number;
+            /**
+             * Render Animation
+             * @default false
+             */
+            render_animation: boolean;
+            /**
+             * Turn Id
+             * Format: uuid
+             */
+            turn_id: string;
+        };
         /**
          * GraphErrorResponse
          * @description Structured error response for graph read endpoints.
@@ -1539,6 +1571,34 @@ export interface components {
                 [key: string]: unknown;
             };
             session: components["schemas"]["TeachingSessionResponse"];
+        };
+        /** TeachingArtifactResponse */
+        TeachingArtifactResponse: {
+            artifact?: components["schemas"]["ArtifactMetadataResponse"] | null;
+            /** Plot */
+            plot?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Provenance
+             * @default []
+             */
+            provenance: string[];
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "none" | "executor_disabled" | "sources_needed" | "provider_unavailable" | "invalid_provider_output" | "render_cancelled";
+            /**
+             * Render Status
+             * @enum {string}
+             */
+            render_status: "not_requested" | "unavailable" | "completed" | "timed_out" | "cancelled" | "failed";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "completed" | "paused" | "unavailable" | "cancelled";
         };
         /** TeachingOperationResponse */
         TeachingOperationResponse: {
@@ -4315,6 +4375,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TeachingOperationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    generate_turn_artifact_api_v1_teaching_sessions__session_id__turns_artifacts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateTeachingArtifactRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeachingArtifactResponse"];
                 };
             };
             /** @description Validation Error */

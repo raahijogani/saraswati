@@ -24,6 +24,38 @@ const OUTCOME = {
   error_code: null,
   error_message: null,
 };
+const TURN_ID = '99999999-8888-4777-8666-555555555555';
+const ARTIFACT_ID = 'eeeeeeee-dddd-4ccc-8bbb-aaaaaaaaaaaa';
+const ARTIFACT_ROW_ID = 'dddddddd-cccc-4bbb-8aaa-999999999999';
+
+function artifactResponse() {
+  return {
+    status: 'completed',
+    reason: 'none',
+    render_status: 'not_requested',
+    artifact: {
+      id: ARTIFACT_ROW_ID,
+      artifact_id: ARTIFACT_ID,
+      version: 1,
+      kind: 'visualization',
+      media_type: 'application/json',
+      byte_size: 128,
+      source_type: 'generated',
+      concept_id: NODE_ID,
+      session_id: SESSION_ID,
+      lesson_plan_id: PLAN_ID,
+      created_at: '2026-11-29T00:00:00Z',
+      updated_at: '2026-11-29T00:00:00Z',
+    },
+    plot: {
+      type: 'line',
+      title: 'Grounded plot',
+      series: [{ points: [{ x: 0, y: 1 }, { x: 1, y: 2 }] }],
+      provenance: [{ id: 'chunk-1', label: 'chunk-1' }],
+    },
+    provenance: ['chunk-1'],
+  };
+}
 
 describe('teaching-session API', () => {
   it('uses authenticated owner-scoped session paths and validates the returned session', async () => {
@@ -67,5 +99,39 @@ describe('teaching-session API', () => {
       code: 'protocol',
       message: 'Protocol error',
     });
+  });
+
+  it('requests a typed, source-cited visualization and rejects unsafe artifact output', async () => {
+    const request = vi.fn<ApiTransport['request']>().mockResolvedValue(artifactResponse());
+    const api = createTeachingSessionApi({ request });
+    const signal = new AbortController().signal;
+    const result = await api.generateArtifact!(SESSION_ID, TURN_ID, 4, false, signal);
+    expect(result.status).toBe('completed');
+    expect(result.plot?.type).toBe('line');
+    expect(result.provenance).toEqual(['chunk-1']);
+    expect(request).toHaveBeenCalledWith(
+      `/api/v1/teaching-sessions/${SESSION_ID}/turns/artifacts`,
+      {
+        method: 'POST',
+        auth: 'required',
+        signal,
+        body: {
+          turn_id: TURN_ID,
+          expected_session_version: 4,
+          render_animation: false,
+        },
+      },
+    );
+
+    const unsafe = artifactResponse();
+    unsafe.plot = Object.assign({}, unsafe.plot, { executable: 'alert(1)' });
+    const invalidRequest = vi.fn<ApiTransport['request']>().mockResolvedValue(unsafe);
+    await expect(
+      createTeachingSessionApi({ request: invalidRequest }).generateArtifact!(
+        SESSION_ID,
+        TURN_ID,
+        4,
+      ),
+    ).rejects.toMatchObject({ code: 'protocol' });
   });
 });

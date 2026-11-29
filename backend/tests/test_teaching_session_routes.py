@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from datetime import datetime, timezone
 import json
 from types import SimpleNamespace
 from typing import Any
@@ -16,6 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 import saraswati_api.teaching_session_routes as routes
 from saraswati_api.ai.models import ChatCompletionResult
+from saraswati_api.artifact_spec_service import ArtifactSpec, ArtifactSpecResult
 from saraswati_api.auth.http import parse_bearer_token
 from saraswati_api.auth.schemas import AuthPrincipalResponse
 from saraswati_api.auth.database import create_auth_engine, create_auth_session_factory
@@ -176,19 +178,77 @@ class FakeLearnerRepository:
         self.observations.append(values)
 
 
+class FakeArtifactSpecService:
+    def __init__(self):
+        self.context = None
+        self.calls = 0
+
+    async def generate(self, context, *, render_animation=False):
+        self.calls += 1
+        self.context = context
+        assert render_animation is False
+        return ArtifactSpecResult(
+            spec=ArtifactSpec(
+                kind="plot",
+                title="Energy transfer",
+                description="A bounded example.",
+                media_type="application/json",
+                plot={
+                    "type": "line",
+                    "title": "Energy transfer",
+                    "description": "A bounded example.",
+                    "series": [{"points": [{"x": 0, "y": 1}, {"x": 1, "y": 2}]}],
+                    "provenance": [{"id": "chunk-1", "label": "chunk-1"}],
+                },
+                citation_ids=("chunk-1",),
+            ),
+            status="completed",
+            reason="none",
+        )
+
+
+class FakeArtifactRepository:
+    records: list[dict[str, Any]] = []
+
+    def __init__(self, _session: object, owner_id: UUID):
+        self.owner_id = owner_id
+
+    def create(self, **values: Any):
+        self.records.append(dict(values))
+        now = datetime.now(timezone.utc)
+        return SimpleNamespace(
+            id=uuid4(),
+            artifact_id=values.get("artifact_id", uuid4()),
+            version=values.get("version", 1),
+            artifact_kind=values["artifact_kind"],
+            media_type=values["media_type"],
+            byte_size=values["byte_size"],
+            source_type=values["source_type"],
+            concept_id=values["concept_id"],
+            session_id=values["session_id"],
+            lesson_plan_id=values["lesson_plan_id"],
+            created_at=now,
+            updated_at=now,
+        )
+
+
 def _client(
     monkeypatch: pytest.MonkeyPatch,
     *,
     chat_client: FakeChatClient | None = None,
     citations: tuple[SourceCitation, ...] = (SOURCE,),
+    artifact_spec_service: FakeArtifactSpecService | None = None,
+    enable_ai_artifact_executor: bool = False,
 ) -> TestClient:
     FakeTeachingSessionRepository.records.clear()
     FakeLearnerRepository.observations.clear()
     FakeSourceFacade.citations = citations
+    FakeArtifactRepository.records.clear()
     monkeypatch.setattr(routes, "GraphRepository", FakeGraphRepository)
     monkeypatch.setattr(routes, "TeachingSessionRepository", FakeTeachingSessionRepository)
     monkeypatch.setattr(routes, "SourceRetrievalFacade", FakeSourceFacade)
     monkeypatch.setattr(routes, "LearnerRepository", FakeLearnerRepository)
+    monkeypatch.setattr(routes, "ArtifactRepository", FakeArtifactRepository)
 
     def principal(request: Request) -> AuthPrincipalResponse:
         token = parse_bearer_token(request)
@@ -204,6 +264,8 @@ def _client(
             require_principal=principal,
             get_session_factory=lambda: FakeSessionFactory(),
             chat_client=chat_client,
+            artifact_spec_service=artifact_spec_service,
+            enable_ai_artifact_executor=enable_ai_artifact_executor,
         )
     )
     return TestClient(app, client=("127.0.0.1", 50000))
@@ -433,6 +495,114 @@ def test_cancel_is_terminal_and_cannot_be_resumed(monkeypatch):
     assert client.post(
         f"/api/v1/teaching-sessions/{session_id}/resume", headers=_auth()
     ).status_code == 409
+
+
+def _create_teaching_turn(client: TestClient) -> tuple[str, dict[str, Any]]:
+    session_id = _make_session(client)
+    response = client.post(
+        f"/api/v1/teaching-sessions/{session_id}/turns",
+        headers=_auth(),
+        json={"turn_kind": "teaching"},
+    )
+    assert response.status_code == 200
+    return session_id, response.json()
+
+
+def test_artifact_generation_is_owner_scoped_and_persists_only_safe_spec_metadata(monkeypatch):
+    service = FakeArtifactSpecService()
+    provider = FakeChatClient(
+        json.dumps(
+            {
+                "kind": "teaching",
+                "content": "Energy moves between forms.",
+                "citations": ["chunk-1"],
+            }
+        )
+    )
+    client = _client(
+        monkeypatch,
+        chat_client=provider,
+        artifact_spec_service=service,
+        enable_ai_artifact_executor=True,
+    )
+    session_id, turn_response = _create_teaching_turn(client)
+    turn = turn_response["session"]["turns"][-1]
+    request = {
+        "turn_id": turn["turn_id"],
+        "expected_session_version": turn_response["session"]["version"],
+    }
+    generated = client.post(
+        f"/api/v1/teaching-sessions/{session_id}/turns/artifacts",
+        headers=_auth(),
+        json=request,
+    )
+    assert generated.status_code == 200, generated.text
+    result = generated.json()
+    assert result["status"] == "completed"
+    assert result["artifact"]["kind"] == "visualization"
+    assert result["artifact"]["session_id"] == session_id
+    assert result["provenance"] == ["chunk-1"]
+    assert result["plot"]["type"] == "line"
+    assert service.calls == 1
+    assert service.context.owner_id == OWNER_ID
+    assert service.context.session_id == UUID(session_id)
+    assert service.context.citations[0].citation_id == "chunk-1"
+    assert len(FakeArtifactRepository.records) == 1
+    stored = FakeArtifactRepository.records[0]
+    assert stored["source_citation_ids"] == ("chunk-1",)
+    assert stored["metadata"]["visualization"]["plot"]["type"] == "line"
+    serialized = json.dumps(stored, default=str)
+    assert "prompt" not in serialized
+    assert "token" not in serialized
+    assert "Energy moves between forms." not in serialized
+    assert CANARY not in generated.text
+
+    foreign = client.post(
+        f"/api/v1/teaching-sessions/{session_id}/turns/artifacts",
+        headers=_auth(TOKEN_OTHER),
+        json=request,
+    )
+    assert foreign.status_code == 404
+    assert foreign.json() == {"detail": "Teaching session not found"}
+    assert service.calls == 1
+
+
+def test_artifact_endpoint_is_disabled_by_default_and_rejects_stale_session_version(monkeypatch):
+    provider = FakeChatClient(
+        json.dumps(
+            {
+                "kind": "teaching",
+                "content": "Energy moves between forms.",
+                "citations": ["chunk-1"],
+            }
+        )
+    )
+    client = _client(monkeypatch, chat_client=provider)
+    session_id, turn_response = _create_teaching_turn(client)
+    turn = turn_response["session"]["turns"][-1]
+    path = f"/api/v1/teaching-sessions/{session_id}/turns/artifacts"
+    disabled = client.post(
+        path,
+        headers=_auth(),
+        json={
+            "turn_id": turn["turn_id"],
+            "expected_session_version": turn_response["session"]["version"],
+        },
+    )
+    stale = client.post(
+        path,
+        headers=_auth(),
+        json={
+            "turn_id": turn["turn_id"],
+            "expected_session_version": turn_response["session"]["version"] - 1,
+        },
+    )
+    assert disabled.status_code == 200
+    assert disabled.json()["status"] == "paused"
+    assert disabled.json()["reason"] == "executor_disabled"
+    assert disabled.json()["artifact"] is None
+    assert stale.status_code == 409
+    assert FakeArtifactRepository.records == []
 
 
 def test_postgres_model_and_repository_enforce_owner_and_optimistic_version():

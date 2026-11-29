@@ -129,4 +129,79 @@ describe('TeachingSessionPanel', () => {
     expect(screen.getByText('Explained a relationship.')).toBeInTheDocument();
     expect(screen.queryByText('A private learner answer.')).not.toBeInTheDocument();
   });
+
+  it('requests and displays only a validated plot from an approved teaching citation', async () => {
+    const turn = {
+      turn_id: 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff',
+      turn_number: 1,
+      turn_kind: 'teaching' as const,
+      content: 'Energy is conserved across these transfers.',
+      dimension_focus: 'conceptual_intuition',
+      citations: [{
+        citation_id: 'chunk-1',
+        source_kind: 'document_chunks' as const,
+        source_id: 'document-1',
+        locator: 'chunk:0',
+        text: 'Energy is conserved.',
+        provenance: 'Uploaded document',
+        untrusted: true,
+        is_approved: true,
+      }],
+      format: null,
+      mcq_options: [],
+    };
+    const artifactApi: TeachingSessionApi = {
+      create: vi.fn().mockResolvedValue({ ...activeSession, turns: [turn] }),
+      read: vi.fn(),
+      next: vi.fn(),
+      answer: vi.fn(),
+      cancel: vi.fn(),
+      resume: vi.fn(),
+      generateArtifact: vi.fn().mockResolvedValue({
+        status: 'completed',
+        reason: 'none',
+        render_status: 'unavailable',
+        artifact: {
+          id: 'dddddddd-cccc-4bbb-8aaa-999999999999',
+          artifact_id: 'eeeeeeee-dddd-4ccc-8bbb-aaaaaaaaaaaa',
+          version: 1,
+          kind: 'visualization',
+          media_type: 'application/json',
+          byte_size: 128,
+          source_type: 'generated',
+          concept_id: NODE_ID,
+          session_id: SESSION_ID,
+          lesson_plan_id: PLAN_ID,
+          created_at: '2026-11-29T00:00:00Z',
+          updated_at: '2026-11-29T00:00:00Z',
+        },
+        plot: {
+          type: 'line',
+          title: 'Energy transfer',
+          series: [{ points: [{ x: 0, y: 1 }, { x: 1, y: 2 }] }],
+          provenance: [{ id: 'chunk-1', label: 'chunk-1' }],
+          nodes: [],
+          edges: [],
+        },
+        provenance: ['chunk-1'],
+      }),
+    };
+    render(<TeachingSessionPanel api={artifactApi} planId={PLAN_ID} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Start teaching session' }));
+    fireEvent.click(await screen.findByRole('checkbox', {
+      name: 'Request bounded animation rendering when supported',
+    }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Create visualization from this turn' }));
+    expect(await screen.findByText(/animation rendering is unavailable/)).toBeInTheDocument();
+    expect(artifactApi.generateArtifact).toHaveBeenCalledWith(
+      SESSION_ID,
+      turn.turn_id,
+      activeSession.version,
+      true,
+      expect.any(AbortSignal),
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Energy transfer \(plot\)/i }));
+    expect(screen.getByRole('region', { name: 'Energy transfer' })).toBeInTheDocument();
+    expect(screen.getByText('chunk-1')).toBeInTheDocument();
+  });
 });

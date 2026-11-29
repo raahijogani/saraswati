@@ -5,9 +5,10 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from dataclasses import replace
+import hashlib
 import json
 from typing import Any, Literal, Protocol
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -23,6 +24,13 @@ from saraswati_api.assessment_evaluator import (
     AssessmentRubric,
     evaluate_assessment,
 )
+from saraswati_api.artifact_spec_service import (
+    ArtifactCitationContext,
+    ArtifactSpecContext,
+    ArtifactSpecResult,
+    ProviderArtifactSpecService,
+)
+from saraswati_api.artifact_routes import ArtifactMetadataResponse
 from saraswati_api.auth.schemas import AuthPrincipalResponse
 from saraswati_api.document_chunk_retrieval import (
     DocumentChunkRetriever,
@@ -65,6 +73,7 @@ from saraswati_api.teaching_session import (
     serialize_checkpoint,
 )
 from saraswati_db.graph_repository import GraphNotFoundError, GraphRepository
+from saraswati_db.artifact_repository import ArtifactRepository
 from saraswati_db.learner_repository import Evidence, LearnerNotFoundError, LearnerRepository
 from saraswati_db.teaching_session_repository import (
     TeachingSessionConflictError,
@@ -136,6 +145,27 @@ class SubmitTeachingAnswerRequest(_StrictRequest):
     reasoning: StrictStr | None = Field(default=None, max_length=MAX_REASONING_CHARS)
 
 
+class GenerateTeachingArtifactRequest(_StrictRequest):
+    turn_id: UUID
+    expected_session_version: int = Field(ge=1)
+    render_animation: bool = False
+
+    @field_validator("turn_id", mode="before")
+    @classmethod
+    def _canonical_turn_id(cls, value: object) -> UUID:
+        if isinstance(value, UUID):
+            return value
+        if type(value) is str:
+            try:
+                parsed = UUID(value)
+            except ValueError:
+                pass
+            else:
+                if str(parsed) == value:
+                    return parsed
+        raise ValueError("turn_id must be a canonical UUID")
+
+
 class TeachingSessionResponse(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
 
@@ -161,6 +191,26 @@ class TeachingAnswerResponse(BaseModel):
 
     session: TeachingSessionResponse
     learner_update: dict[str, Any]
+
+
+class TeachingArtifactResponse(BaseModel):
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+
+    status: Literal["completed", "paused", "unavailable", "cancelled"]
+    reason: Literal[
+        "none",
+        "executor_disabled",
+        "sources_needed",
+        "provider_unavailable",
+        "invalid_provider_output",
+        "render_cancelled",
+    ]
+    render_status: Literal[
+        "not_requested", "unavailable", "completed", "timed_out", "cancelled", "failed"
+    ]
+    artifact: ArtifactMetadataResponse | None = None
+    plot: dict[str, Any] | None = None
+    provenance: tuple[str, ...] = ()
 
 
 class TeachingSessionRoute(APIRoute):
@@ -387,9 +437,21 @@ def create_teaching_session_router(
     require_principal: Callable[[Request], AuthPrincipalResponse],
     get_session_factory: Callable[[], sessionmaker[Session]],
     chat_client: TeachingClient | None,
+    artifact_spec_service: ProviderArtifactSpecService | None = None,
+    enable_ai_artifact_executor: bool = False,
 ) -> APIRouter:
     if not callable(require_principal) or not callable(get_session_factory):
         raise ValueError("Invalid teaching-session router configuration") from None
+    if type(enable_ai_artifact_executor) is not bool:
+        raise ValueError("Invalid artifact executor configuration") from None
+    if artifact_spec_service is not None and not callable(
+        getattr(artifact_spec_service, "generate", None)
+    ):
+        raise ValueError("Invalid artifact specification service") from None
+    if enable_ai_artifact_executor and artifact_spec_service is None:
+        raise ValueError("Enabled artifact generation requires a provider service") from None
+    if not enable_ai_artifact_executor and artifact_spec_service is not None:
+        raise ValueError("Artifact specification service requires the executor") from None
 
     router = APIRouter(
         prefix="/api/v1/teaching-sessions",
@@ -458,6 +520,179 @@ def create_teaching_session_router(
                 return _session_response(snapshot)
         except TeachingSessionNotFoundError:
             raise _http_error(404, _NOT_FOUND) from None
+        except Exception:
+            raise _http_error(503, _UNAVAILABLE) from None
+
+    @router.post(
+        "/{session_id}/turns/artifacts",
+        response_model=TeachingArtifactResponse,
+    )
+    async def generate_turn_artifact(
+        session_id: str,
+        body: GenerateTeachingArtifactRequest,
+        request: Request,
+        response: Response,
+        principal: AuthPrincipalResponse = Depends(require_principal),
+    ) -> TeachingArtifactResponse:
+        sid = _parse_uuid(session_id)
+        response.headers.update(_NO_CACHE)
+        try:
+            with get_session_factory()() as session:
+                snapshot = TeachingSessionRepository(session, principal.user_id).get(sid)
+            state = deserialize_teaching_session(
+                snapshot.state_json, expected_owner_id=principal.user_id
+            )
+            if (
+                snapshot.owner_id != principal.user_id
+                or state.owner_id != principal.user_id
+                or state.plan_id != snapshot.plan_id
+            ):
+                raise _http_error(404, _NOT_FOUND)
+            if (
+                snapshot.version != body.expected_session_version
+                or state.status not in (
+                    TeachingSessionStatus.ACTIVE,
+                    TeachingSessionStatus.COMPLETED,
+                )
+                or state.last_turn is None
+                or state.last_turn.turn_id != body.turn_id
+            ):
+                raise _http_error(409, _CONFLICT)
+
+            if not enable_ai_artifact_executor or artifact_spec_service is None:
+                return TeachingArtifactResponse(
+                    status="paused",
+                    reason="executor_disabled",
+                    render_status="not_requested",
+                )
+
+            turn = state.last_turn
+            approved = tuple(
+                citation
+                for citation in turn.citations
+                if citation.is_approved is True and citation.untrusted is True
+            )
+            if not approved:
+                return TeachingArtifactResponse(
+                    status="paused",
+                    reason="sources_needed",
+                    render_status="not_requested",
+                )
+            if (
+                len(approved) > 8
+                or len({item.citation_id for item in approved}) != len(approved)
+            ):
+                raise _http_error(409, _CONFLICT)
+
+            context = ArtifactSpecContext(
+                owner_id=principal.user_id,
+                session_id=sid,
+                turn_id=turn.turn_id,
+                lesson_plan_id=state.plan_id,
+                concept_id=state.node_id,
+                concept_title=state.title,
+                turn_text=turn.content,
+                citations=tuple(
+                    ArtifactCitationContext(
+                        citation_id=item.citation_id,
+                        text=item.text,
+                        locator=item.locator,
+                        untrusted=item.untrusted,
+                        is_approved=item.is_approved,
+                    )
+                    for item in approved
+                ),
+            )
+            result: ArtifactSpecResult = await artifact_spec_service.generate(
+                context,
+                render_animation=body.render_animation,
+            )
+            if result.spec is None:
+                return TeachingArtifactResponse(
+                    status=result.status,
+                    reason=result.reason,
+                    render_status=result.render_status,
+                )
+
+            if result.status == "cancelled":
+                return TeachingArtifactResponse(
+                    status="cancelled",
+                    reason=result.reason,
+                    render_status=result.render_status,
+                )
+
+            if result.status != "completed" or result.reason != "none":
+                return TeachingArtifactResponse(
+                    status="unavailable",
+                    reason="invalid_provider_output",
+                    render_status="not_requested",
+                )
+
+            spec = result.spec
+            # Recheck the version and lifecycle after provider/render work before persisting.
+            with get_session_factory()() as session:
+                current = TeachingSessionRepository(session, principal.user_id).get(sid)
+            if current.version != body.expected_session_version or current.status not in (
+                TeachingSessionStatus.ACTIVE.value,
+                TeachingSessionStatus.COMPLETED.value,
+            ):
+                raise _http_error(409, _CONFLICT)
+
+            payload_bytes = json.dumps(
+                spec.plot, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False
+            ).encode("utf-8")
+            new_artifact_id = uuid4()
+            stored_metadata = {
+                "title": spec.title,
+                "description": spec.description,
+                "visualization": {
+                    "kind": spec.kind,
+                    "media_type": spec.media_type,
+                    "plot": spec.plot,
+                },
+            }
+            with get_session_factory().begin() as session:
+                artifact = ArtifactRepository(session, principal.user_id).create(
+                    artifact_kind="visualization",
+                    media_type=spec.media_type,
+                    byte_size=len(payload_bytes),
+                    sha256_digest=hashlib.sha256(payload_bytes).hexdigest(),
+                    storage_key=f"artifacts/declarative/{new_artifact_id}.json",
+                    artifact_id=new_artifact_id,
+                    concept_id=state.node_id,
+                    session_id=sid,
+                    lesson_plan_id=state.plan_id,
+                    source_type="generated",
+                    source_citation_ids=spec.citation_ids,
+                    metadata=stored_metadata,
+                )
+            return TeachingArtifactResponse(
+                status="completed",
+                reason="none",
+                render_status=result.render_status,
+                artifact=ArtifactMetadataResponse(
+                    id=artifact.id,
+                    artifact_id=artifact.artifact_id,
+                    version=artifact.version,
+                    kind=artifact.artifact_kind,
+                    media_type=artifact.media_type,
+                    byte_size=artifact.byte_size,
+                    source_type=artifact.source_type,
+                    concept_id=artifact.concept_id,
+                    session_id=artifact.session_id,
+                    lesson_plan_id=artifact.lesson_plan_id,
+                    created_at=artifact.created_at,
+                    updated_at=artifact.updated_at,
+                ),
+                plot=spec.plot,
+                provenance=spec.citation_ids,
+            )
+        except HTTPException:
+            raise
+        except TeachingSessionNotFoundError:
+            raise _http_error(404, _NOT_FOUND) from None
+        except TeachingSessionConflictError:
+            raise _http_error(409, _CONFLICT) from None
         except Exception:
             raise _http_error(503, _UNAVAILABLE) from None
 
