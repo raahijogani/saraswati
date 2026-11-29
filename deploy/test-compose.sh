@@ -422,6 +422,14 @@ if [ "${PROXY_READY}" -ne 1 ]; then
     exit 1
 fi
 
+# Bringing up the optional proxy may cause Compose to reconcile/recreate the API
+# service. Refresh the ephemeral host port before issuing direct API requests.
+API_PORT_OUTPUT="$(compose port api 8000 | tr -d '\r')"
+if [[ ! "${API_PORT_OUTPUT}" =~ ^127\.0\.0\.1:[0-9]+$ ]]; then
+    echo "ERROR: API lost its loopback-only host mapping after starting the TLS proxy: '${API_PORT_OUTPUT}'."
+    exit 1
+fi
+
 echo "==> Verifying plaintext HTTP cannot use the HTTPS-only proxy listener..."
 if curl --silent --show-error --fail --max-time 3 \
     --resolve "remote-like.test:${PROXY_PORT}:127.0.0.1" \
