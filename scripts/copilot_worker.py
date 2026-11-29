@@ -14,12 +14,37 @@ import signal
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 
 
 def write_json(path, value):
     temporary = path.with_suffix(path.suffix + f".{os.getpid()}.tmp")
     temporary.write_text(json.dumps(value, indent=2) + "\n")
     temporary.replace(path)
+
+
+def notify_completion(result):
+    endpoint = os.environ.get(
+        "SARASWATI_WORKER_NTFY_URL", "https://ntfy.raahijogani.com/pi"
+    )
+    body = (
+        f"Copilot worker {result['runId']} finished with status "
+        f"{result['status']} (exit {result['exitCode']}). "
+        f"Review result: {result['runId']}.json"
+    ).encode()
+    request = urllib.request.Request(
+        endpoint,
+        data=body,
+        headers={"Title": f"Copilot worker {result['status']}"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=5):
+            pass
+    except (OSError, urllib.error.URLError):
+        # Completion persistence is authoritative; notification is best effort.
+        pass
 
 
 def main():
@@ -97,9 +122,12 @@ def main():
             os.killpg(process.pid, signal.SIGTERM)
         code, status = 130 if isinstance(exc, KeyboardInterrupt) else 1, "failed"
     finally:
-        write_json(result_path, {"runId": run_id, "bead": job["bead"], "model": model,
-                                 "exitCode": code, "status": status, "startedAt": started,
-                                 "finishedAt": time.time(), "error": error})
+        result = {"runId": run_id, "bead": job["bead"], "model": model,
+                  "exitCode": code, "status": status, "startedAt": started,
+                  "finishedAt": time.time(), "error": error}
+        write_json(result_path, result)
+        notify_completion(result)
+    print(json.dumps(result, sort_keys=True), flush=True)
     print(f"{run_id}: {status}; result={result_path}; log={log}", flush=True)
     return code
 
