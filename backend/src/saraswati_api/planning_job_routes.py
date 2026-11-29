@@ -5,14 +5,16 @@ from __future__ import annotations
 import asyncio
 import base64
 from collections.abc import Callable, Coroutine, Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime
 import inspect
+import logging
 import math
 import re
 from typing import Any, Final, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
@@ -57,6 +59,8 @@ from saraswati_api.planning_job_contract import (
     STAGE_SEQUENCE,
     TERMINAL_STATUSES,
     cancel_planning_job,
+    start_planning_job,
+    transition_to_stage,
     create_checkpoint,
     create_planning_job,
     deserialize_checkpoint,
@@ -65,7 +69,16 @@ from saraswati_api.planning_job_contract import (
     pause_planning_job,
     replay_planning_events,
     resume_planning_job,
+    complete_planning_job,
+    fail_planning_job,
     _check_safe_text,
+)
+from saraswati_api.planning_job_runner import (
+    PlanningExecutionPaused,
+    PlanningExecutor,
+    PlanningRequest,
+    PlanningRunResult,
+    run_bounded_planning,
 )
 from saraswati_db.agent_job_repository import (
     AgentJobNotFoundError,
@@ -86,6 +99,8 @@ from saraswati_db.planning_job_state_repository import (
     PlanningJobStateSnapshot,
     PlanningJobStateValidationError,
 )
+from saraswati_db.graph_repository import GraphRepository
+from saraswati_db.models import EdgeType, LessonPlan
 
 _INVALID_REQUEST_MESSAGE: Final[str] = "Invalid planning-job request"
 _AUTH_REQUIRED_MESSAGE: Final[str] = "Authentication required"
@@ -94,6 +109,8 @@ _NOT_FOUND_MESSAGE: Final[str] = "Planning job not found"
 _CONFLICT_MESSAGE: Final[str] = "Planning job conflict"
 _UNAVAILABLE_MESSAGE: Final[str] = "Planning jobs unavailable"
 _CONFIG_ERROR_MESSAGE: Final[str] = "Invalid planning job router configuration"
+_LOCAL_EXECUTION_ERROR_MESSAGE: Final[str] = "Local planning execution failed"
+_logger = logging.getLogger(__name__)
 
 _NO_CACHE: Final[dict[str, str]] = {
     "Cache-Control": "no-store",
@@ -773,14 +790,243 @@ def decode_event_cursor(cursor: str) -> int:
     )
 
 
+def _persist_local_contract_state(
+    factory: sessionmaker[Session],
+    owner_id: UUID,
+    job_id: UUID,
+    state: PlanningJobState,
+    *,
+    expected_status: str,
+    planning_metadata: dict[str, Any] | None = None,
+) -> bool:
+    with factory() as session:
+        repo = PlanningJobStateRepository(session, owner_id=owner_id)
+        snapshot = repo.get(job_id)
+        if snapshot.status != expected_status:
+            return False
+        repo.update(
+            job_id=job_id,
+            status=state.status.value,
+            current_stage=state.current_stage.value,
+            target_concept_id=state.target_concept_id,
+            target_concept_key=state.target_concept_key,
+            target_concept_title=state.target_concept_title,
+            progress=state.progress.to_dict(),
+            serialized_state=state.to_json(),
+            planning_metadata=planning_metadata,
+            stop_reason=state.stop_reason.value if state.stop_reason else None,
+            clear_stop_reason=state.stop_reason is None,
+            error_code=state.error_code.value if state.error_code else None,
+            error_message=state.error_message,
+            expected_version=snapshot.version,
+        )
+        session.commit()
+        return True
+
+
+def _complete_local_planning_job(
+    factory: sessionmaker[Session],
+    owner_id: UUID,
+    job_id: UUID,
+    state: PlanningJobState,
+    run_result: PlanningRunResult,
+) -> bool:
+    with factory() as session:
+        state_repo = PlanningJobStateRepository(session, owner_id=owner_id)
+        snapshot = state_repo.get(job_id)
+        if snapshot.status != "running":
+            return False
+
+        graph_repo = GraphRepository(session, owner_id=owner_id)
+        target = graph_repo.create_concept(
+            run_result.draft.target_concept_title,
+            "Target concept for a local deterministic draft; no AI-generated teaching content.",
+        )
+        prerequisite = graph_repo.create_concept(
+            "Prior knowledge check",
+            "A placeholder for checking prerequisite understanding; no generated lesson content.",
+        )
+        graph_repo.add_edge(
+            prerequisite.id,
+            target.id,
+            EdgeType.PREREQUISITE_OF,
+        )
+
+        plan = LessonPlan(
+            owner_id=owner_id,
+            target_concept_id=target.id,
+            title=run_result.draft.lesson_plan_title,
+            description=(
+                "Local deterministic placeholder; not AI-generated or source-grounded "
+                "instructional content."
+            ),
+        )
+        session.add(plan)
+        session.flush()
+        graph_repo.add_plan_member(plan.id, prerequisite.id)
+        graph_repo.add_plan_member(plan.id, target.id)
+
+        final_progress = replace(
+            state.progress,
+            iterations=run_result.iterations,
+            discovered_nodes_count=2,
+            prerequisite_edges_count=1,
+            final_nodes_count=2,
+            final_edges_count=1,
+        )
+        state_with_target = replace(
+            state,
+            target_concept_id=target.id,
+            target_concept_title=target.title,
+        )
+        completed, _ = complete_planning_job(
+            state_with_target,
+            final_progress=final_progress,
+        )
+        metadata = {
+            **run_result.metadata,
+            "lesson_plan_id": str(plan.id),
+        }
+        state_repo.update(
+            job_id=job_id,
+            status=completed.status.value,
+            current_stage=completed.current_stage.value,
+            target_concept_id=completed.target_concept_id,
+            target_concept_title=completed.target_concept_title,
+            progress=completed.progress.to_dict(),
+            serialized_state=completed.to_json(),
+            planning_metadata=metadata,
+            stop_reason=completed.stop_reason.value if completed.stop_reason else None,
+            error_code=None,
+            error_message=None,
+            expected_version=snapshot.version,
+        )
+        session.commit()
+        return True
+
+
+def _pause_local_planning_job(
+    factory: sessionmaker[Session], owner_id: UUID, job_id: UUID
+) -> None:
+    with factory() as session:
+        repo = PlanningJobStateRepository(session, owner_id=owner_id)
+        snapshot = repo.get(job_id)
+        if snapshot.status != "running" or not snapshot.serialized_state:
+            return
+        state = deserialize_planning_state(
+            snapshot.serialized_state,
+            expected_owner_id=owner_id,
+        )
+        paused, _ = pause_planning_job(state)
+        repo.update(
+            job_id=job_id,
+            status=paused.status.value,
+            stop_reason=paused.stop_reason.value if paused.stop_reason else None,
+            progress=paused.progress.to_dict(),
+            serialized_state=paused.to_json(),
+            expected_version=snapshot.version,
+        )
+        session.commit()
+
+
+def _fail_local_planning_job(
+    factory: sessionmaker[Session], owner_id: UUID, job_id: UUID
+) -> None:
+    with factory() as session:
+        repo = PlanningJobStateRepository(session, owner_id=owner_id)
+        snapshot = repo.get(job_id)
+        if snapshot.status not in ("queued", "running") or not snapshot.serialized_state:
+            return
+        state = deserialize_planning_state(
+            snapshot.serialized_state,
+            expected_owner_id=owner_id,
+        )
+        failed, _ = fail_planning_job(state, PlanningJobErrorCode.INTERNAL_ERROR)
+        repo.update(
+            job_id=job_id,
+            status=failed.status.value,
+            current_stage=failed.current_stage.value,
+            progress=failed.progress.to_dict(),
+            serialized_state=failed.to_json(),
+            stop_reason=failed.stop_reason.value if failed.stop_reason else None,
+            error_code=failed.error_code.value if failed.error_code else None,
+            error_message=failed.error_message,
+            expected_version=snapshot.version,
+        )
+        session.commit()
+
+
+def _run_local_planning_job(
+    factory: sessionmaker[Session],
+    owner_id: UUID,
+    job_id: UUID,
+    executor: PlanningExecutor,
+) -> None:
+    try:
+        with factory() as session:
+            repo = PlanningJobStateRepository(session, owner_id=owner_id)
+            snapshot = repo.get(job_id)
+            if snapshot.status != "queued" or not snapshot.serialized_state:
+                return
+            state = deserialize_planning_state(
+                snapshot.serialized_state,
+                expected_owner_id=owner_id,
+            )
+            state, _ = start_planning_job(state)
+            repo.update(
+                job_id=job_id,
+                status=state.status.value,
+                current_stage=state.current_stage.value,
+                progress=state.progress.to_dict(),
+                serialized_state=state.to_json(),
+                clear_stop_reason=True,
+                expected_version=snapshot.version,
+            )
+            session.commit()
+
+        run_result = run_bounded_planning(
+            PlanningRequest(
+                topic=snapshot.topic,
+                target_concept_title=snapshot.target_concept_title,
+                target_concept_key=snapshot.target_concept_key,
+            ),
+            executor,
+        )
+        for stage in STAGE_SEQUENCE[1:]:
+            state, _ = transition_to_stage(state, stage)
+            if not _persist_local_contract_state(
+                factory,
+                owner_id,
+                job_id,
+                state,
+                expected_status="running",
+            ):
+                return
+        _complete_local_planning_job(factory, owner_id, job_id, state, run_result)
+    except PlanningExecutionPaused:
+        try:
+            _pause_local_planning_job(factory, owner_id, job_id)
+        except Exception:
+            _logger.error(_LOCAL_EXECUTION_ERROR_MESSAGE)
+    except Exception:
+        _logger.error(_LOCAL_EXECUTION_ERROR_MESSAGE)
+        try:
+            _fail_local_planning_job(factory, owner_id, job_id)
+        except Exception:
+            _logger.error(_LOCAL_EXECUTION_ERROR_MESSAGE)
+
+
 def create_planning_job_router(
     *,
     require_principal: Callable[[Request], AuthPrincipalResponse],
     get_session_factory: Callable[[], sessionmaker[Session]],
     event_source: Callable[..., Sequence[Any]] | None = None,
+    local_executor: PlanningExecutor | None = None,
 ) -> APIRouter:
     """Create versioned owner-scoped planning job router."""
     if not callable(require_principal) or not callable(get_session_factory):
+        raise ValueError(_CONFIG_ERROR_MESSAGE) from None
+    if local_executor is not None and not callable(getattr(local_executor, "step", None)):
         raise ValueError(_CONFIG_ERROR_MESSAGE) from None
 
     router = APIRouter(
@@ -799,6 +1045,7 @@ def create_planning_job_router(
         body: CreatePlanningJobRequest,
         request: Request,
         response: Response,
+        background_tasks: BackgroundTasks,
         principal: AuthPrincipalResponse = Depends(require_principal),
     ) -> PlanningJobResponse:
         raw_query = request.scope.get("query_string", b"")
@@ -895,6 +1142,14 @@ def create_planning_job_router(
                 planning_metadata=body.planning_metadata,
             )
             session.commit()
+            if local_executor is not None:
+                background_tasks.add_task(
+                    _run_local_planning_job,
+                    factory,
+                    principal.user_id,
+                    agent_job.id,
+                    local_executor,
+                )
             return _to_projection(state_snapshot)
         except (
             PlanningJobValidationError,

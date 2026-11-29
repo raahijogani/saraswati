@@ -152,7 +152,9 @@ The implemented graph and learner request and authentication errors use `{"detai
 
 Tested contracts: [tests/test_graph_app.py](tests/test_graph_app.py), [tests/test_graph_routes.py](tests/test_graph_routes.py), [tests/test_learner_routes.py](tests/test_learner_routes.py), and [tests/test_graph_cursors.py](tests/test_graph_cursors.py).
 
-### Lesson plan reads
+### Planning jobs and lesson plan reads
+
+`POST /api/v1/planning-jobs` and the related job-read/control endpoints require a valid Bearer session and use only its owner ID. The backend can run a bounded local deterministic executor when `SARASWATI_ENABLE_LOCAL_PLANNING_EXECUTOR=1`; this creates an explicitly labelled placeholder plan and owner-scoped graph records without providers, source text, or instructional content. The default remains queued-only when the flag is unset or `0`. Provider-backed planning, teaching, assessment, and source-grounded generation are not implemented by this local mode.
 
 The lesson-plan catalog and subgraph endpoints require a valid Bearer session and use only its owner ID. Success and handler-generated error responses include `Cache-Control: no-store` and `Pragma: no-cache`; authentication errors use the same headers.
 
@@ -178,7 +180,7 @@ Returns a keyset-paginated collection of lightweight lesson plan summaries owned
     "next_cursor": "v1.ERERERERQRGBEREREREREQ"
   }
   ```
-  Lesson plan items are lightweight catalog summaries containing only `id`, `title`, and `target_concept_id`. Detailed curricula, step graphs, lesson plan mutations/writes, and generative lesson planning are not shipped or mounted.
+  Lesson plan items are lightweight catalog summaries containing only `id`, `title`, and `target_concept_id`. Detailed curricula, teaching/assessment turns, general lesson-plan mutation endpoints, and provider-backed generative lesson planning are not shipped or mounted. The opt-in local executor creates only the bounded placeholder records described above.
 - **Error Responses**:
   - **400 Bad Request** (`{"detail": "Invalid lesson-plan request"}`): Malformed query strings, raw query strings exceeding 256 bytes, unexpected or duplicate query keys, non-canonical decimals or bounds violations on `limit`, or malformed/invalid cursors.
   - **401 Unauthorized** (`{"detail": "Authentication required"}`): Missing, invalid, or revoked session token; includes `WWW-Authenticate: Bearer`.

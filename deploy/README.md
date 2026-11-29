@@ -77,6 +77,7 @@ cp .env.example .env
 | `SARASWATI_DOCUMENT_STORAGE_ROOT` | `/var/lib/saraswati/documents` | Filesystem storage path for private uploaded document content. |
 | `SARASWATI_AUTH_SESSION_TTL_SECONDS` | `604800` | Opaque session lifetime in seconds (default 7 days). |
 | `SARASWATI_AUTH_BOOTSTRAP_TOKEN` | `""` | Secret token required for initial account setup via `POST /api/v1/auth/bootstrap`. Leaving unset disables bootstrap. |
+| `SARASWATI_ENABLE_LOCAL_PLANNING_EXECUTOR` | `0` | Set to `1` only for the bounded local deterministic planning smoke path; it does not enable provider-backed or source-grounded AI generation. |
 
 ### Security & Integration Rules
 

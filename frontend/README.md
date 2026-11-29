@@ -119,15 +119,15 @@ The desktop shell (`src/App.tsx`) connects UI controls with reviewed API adapter
 - **Signed-Out State & Placeholders**:
   - When signed out, the left panel displays a static placeholder ("No lesson plans yet. Request a topic below to begin.").
   - The center panel displays an empty placeholder state and placeholder graph canvas ("[ Graph canvas placeholder ]").
-  - The footer contains a read-only lesson-plan request input and disabled document upload input. (Backend document upload, metadata, and extraction endpoints exist under `/api/v1/documents`, but desktop UI wiring is not yet mounted).
+  - When signed out, the footer lesson-plan request input is read-only and document upload is disabled. When signed in, users can submit a bounded planning request and upload a supporting document; upload readiness/source processing is still not reported by the backend.
 - **Signed-In Workspace Views**:
   - When signed in, the read-only concept graph workspace (`ConceptGraphWorkspace`) and lesson-plan catalog (`LessonPlanCatalogPanel`) open explicitly and independently via toggle buttons ("Open concept graph" / "Open lesson plans"). Closing either view unmounts the workspace and retains button focus.
   - **Concept Graph Workspace**: Fetches paginated concept summaries (`GET /api/v1/graph/concepts`). When a concept is explicitly chosen, it loads the bounded directed neighborhood (`GET /api/v1/graph/concepts/{id}/neighborhood`), concept details (`GET /api/v1/graph/concepts/{id}`), and five qualitative learner dimensions (`GET /api/v1/graph/concepts/{id}/learner`: `recognition`, `conceptual_intuition`, `formal_derivation`, `problem_solving`, `retention`) for explicit selection.
-  - **Lesson-Plan Catalog**: Displays keyset-paginated catalog summaries (`GET /api/v1/lesson-plans`). Selecting a plan is strictly local UI state (marked with a "Selected" badge and updates the header to "Lesson plan selected"). Catalog selection never starts a learning workflow and does not open the concept graph.
+  - **Lesson-Plan Catalog**: Displays keyset-paginated catalog summaries (`GET /api/v1/lesson-plans`). After a planning request, it polls the owner-scoped job until a terminal status and refreshes on completion. Selecting a plan is still strictly local UI state; catalog selection never starts a learning workflow and does not open the concept graph.
   - **Lesson-Plan Subgraph**: Mounted only on the backend (`GET /api/v1/lesson-plans/{plan_id}/subgraph`); the desktop frontend does not display this subgraph, nor does it support lesson-plan write, creation, or generation.
 - **Command Palette Actions**:
   - Navigation focus shortcuts are active (`Focus Lesson Plans Panel`, `Focus Knowledge Graph Panel`, `Focus Lesson Plan Request Input`).
-  - Domain actions (`Create Request`, `Select Lesson Plan`, `Current Lesson`) remain explicitly disabled pending learning workflow integration.
+  - The footer submit action is enabled for signed-in users. Command-palette domain actions (`Create Request`, `Select Lesson Plan`, `Current Lesson`) remain disabled until the interactive learning workflow is integrated.
 
 ## Verification Scope and Runtime Boundaries
 

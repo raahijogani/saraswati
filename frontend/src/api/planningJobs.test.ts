@@ -10,6 +10,7 @@ import {
   type PlanningJobProgress,
   type ResumePlanningJobRequest,
 } from './planningJobs';
+import { pollPlanningJobStatus } from './planningJobPolling';
 import { ApiTransportError, ERROR_MESSAGES, type ApiTransport } from './transport';
 
 const JOB_ID = '11111111-1111-4111-8a11-11111111111f';
@@ -225,11 +226,12 @@ describe('planningJobs adapter', () => {
       });
     });
 
-    it('accepts full PlanningJobResponse from the backend and extracts status', async () => {
+    it('accepts full PlanningJobResponse from the backend and preserves the job id', async () => {
       const fullJob = makeJob({ status: 'queued', current_stage: 'target_resolution', version: 1 });
       const { api } = makeApi(fullJob);
       await expect(api.createPlanningJob({ topic: 'Linear algebra' })).resolves.toEqual({
         status: 'queued',
+        job_id: JOB_ID,
       });
     });
 
@@ -423,6 +425,21 @@ describe('planningJobs adapter', () => {
       const controller = new AbortController();
 
       await expect(api.getPlanningJob(JOB_ID, controller.signal)).resolves.toEqual(job);
+      expect(request).toHaveBeenCalledWith(`/api/v1/planning-jobs/${JOB_ID}`, {
+        method: 'GET',
+        auth: 'required',
+        signal: controller.signal,
+      });
+    });
+
+    it('polls through the owner-scoped status endpoint with no extra query parameters', async () => {
+      const { request, api } = makeApi(makeJob());
+      const controller = new AbortController();
+
+      await expect(
+        pollPlanningJobStatus(api, JOB_ID, { signal: controller.signal }),
+      ).resolves.toBe('paused');
+      expect(request).toHaveBeenCalledTimes(1);
       expect(request).toHaveBeenCalledWith(`/api/v1/planning-jobs/${JOB_ID}`, {
         method: 'GET',
         auth: 'required',

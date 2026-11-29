@@ -28,6 +28,10 @@ from saraswati_api.lesson_plan_subgraph_routes import (
     create_lesson_plan_subgraph_router,
 )
 from saraswati_api.planning_job_routes import create_planning_job_router
+from saraswati_api.planning_job_runner import (
+    LocalDeterministicPlanningExecutor,
+    PlanningExecutor,
+)
 
 DEFAULT_ALLOWED_ORIGINS: list[str] = ["http://localhost:5173"]
 
@@ -66,8 +70,31 @@ def create_app(
     auth_session_factory: sessionmaker[Session] | None = None,
     auth_settings: AuthSettings | None = None,
     document_storage_service: DocumentStorageService | None = None,
+    enable_local_planning_executor: bool | None = None,
+    local_planning_executor: PlanningExecutor | None = None,
 ) -> FastAPI:
     """Application factory initializing FastAPI with configured CORS and routes."""
+    if enable_local_planning_executor is None:
+        local_executor_setting = os.getenv(
+            "SARASWATI_ENABLE_LOCAL_PLANNING_EXECUTOR", "0"
+        )
+        if local_executor_setting not in ("0", "1"):
+            raise ValueError(
+                "SARASWATI_ENABLE_LOCAL_PLANNING_EXECUTOR must be 0 or 1"
+            )
+        local_executor_enabled = local_executor_setting == "1"
+    elif type(enable_local_planning_executor) is bool:
+        local_executor_enabled = enable_local_planning_executor
+    else:
+        raise ValueError("enable_local_planning_executor must be a bool")
+    configured_local_executor: PlanningExecutor | None = None
+    if local_executor_enabled:
+        configured_local_executor = (
+            local_planning_executor
+            if local_planning_executor is not None
+            else LocalDeterministicPlanningExecutor()
+        )
+
     if allowed_origins is None:
         origins = parse_allowed_origins(os.getenv("SARASWATI_ALLOWED_ORIGINS"))
     else:
@@ -183,6 +210,7 @@ def create_app(
         create_planning_job_router(
             require_principal=application.state.auth_principal_dependency,
             get_session_factory=get_session_factory,
+            local_executor=configured_local_executor,
         )
     )
     application.include_router(

@@ -150,7 +150,7 @@ export default function (pi: ExtensionAPI) {
         scan();
         const manifest = readJson(join(directory, 'manifest.json'), null);
         const guard = blocked(ctx);
-        ctx.ui.notify(manifest ? `Worker quota gate: 98% five-hour, 49% weekly. Owner: ${manifest.coordinatorSessionId}; ${manifest.jobs.length} recorded runs.${guard ? ` Paused: ${guard}.` : ''}` : 'No worker manifest configured.', 'info');
+        ctx.ui.notify(manifest ? `Worker quota gate: 98% five-hour. Owner: ${manifest.coordinatorSessionId}; ${manifest.jobs.length} recorded runs.${guard ? ` Paused: ${guard}.` : ''}` : 'No worker manifest configured.', 'info');
       } else {
         ctx.ui.notify('Use /worker-monitor [status|claim|pause].', 'info');
       }

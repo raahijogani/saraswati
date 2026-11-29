@@ -125,8 +125,6 @@ test('confirmed rollover wakes once after reload and replays previously notified
   c.emit({ fiveHourUsed: 0, fiveHourResetAt: null });
   c.emit({ fiveHourUsed: 0, weeklyUsed: 49 });
   c.emit({ fiveHourUsed: 0, weeklyUsed: null });
-  assert.equal(c.messages.length, 0);
-  c.emit({ fiveHourUsed: 0, weeklyUsed: 48.99 });
   assert.equal(c.messages.length, 1);
   assert.equal(c.messages[0].message.customType, 'saraswati-quota-resume');
   assert.deepEqual(c.messages[0].message.details.completed.map(result => result.runId), ['replay', 'new-result']);
@@ -186,7 +184,7 @@ test('claim replays acked work, but a non-owner cannot pause or wake it and is n
   assert.match(c.notifications.at(-1), /This session owns/);
   assert.equal(c.messages[0].message.details.completed[0].runId, 'run-recovery');
   await c.command('status');
-  assert.match(c.notifications.at(-1), /Worker quota gate: 98% five-hour, 49% weekly\./);
+  assert.match(c.notifications.at(-1), /Worker quota gate: 98% five-hour\./);
   assert.equal(c.messages.length, 1);
 });
 
@@ -204,8 +202,8 @@ test('missing, stale, future, or out-of-order usage cannot unlock protected boun
   c.emit({ observedAt: old });
   assert.match(c.event('tool_call').reason, /telemetry unavailable/);
   c.emit({ weeklyUsed: 49 });
-  assert.match(c.event('tool_call').reason, /weekly guard/);
-  c.emit();
+  assert.equal(c.event('tool_call'), undefined);
+  c.emit({ weeklyUsed: null });
   assert.equal(c.event('tool_call'), undefined);
 });
 

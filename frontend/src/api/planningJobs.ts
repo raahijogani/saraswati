@@ -19,7 +19,8 @@ export type PlanningJobResponse =
   CreatePlanningJobPost['responses'][201]['content']['application/json'];
 export type PlanningJobStatus = PlanningJobResponse['status'];
 export type PlanningStage = PlanningJobResponse['current_stage'];
-export type PlanningJobCreationResult = Pick<PlanningJobResponse, 'status'>;
+export type PlanningJobCreationResult = Pick<PlanningJobResponse, 'status'> &
+  Partial<Pick<PlanningJobResponse, 'job_id'>>;
 
 export type ListPlanningJobsQuery = NonNullable<ListPlanningJobsGet['parameters']['query']>;
 export type PlanningJobEventsQuery = NonNullable<GetPlanningJobEventsGet['parameters']['query']>;
@@ -581,7 +582,7 @@ function validateCreationResult(raw: unknown): PlanningJobCreationResult {
       return { status: status as PlanningJobStatus };
     }
     const validatedJob = validatePlanningJobRecord(raw);
-    return { status: validatedJob.status };
+    return { status: validatedJob.status, job_id: validatedJob.job_id };
   } catch {
     throw new ApiTransportError('protocol');
   }

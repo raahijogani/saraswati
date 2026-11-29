@@ -85,10 +85,13 @@ Initial foundations are implemented and locally tested:
   a lesson. The lesson request input and document upload input in the footer
   remain read-only and disabled in the UI.
 
-This is a read-only workflow in the desktop interface, not yet a working
-learning application. Autonomous lesson plan generation, interactive teaching
-and assessment turns, UI-integrated document upload flows, and live search
-execution remain under development.
+The desktop interface now supports an authenticated, bounded local planning
+request path when `SARASWATI_ENABLE_LOCAL_PLANNING_EXECUTOR=1` is enabled on the
+backend: a deterministic placeholder plan and owner-scoped graph records are
+created and the desktop polls until completion. This is development scaffolding,
+not source-grounded AI generation. Interactive teaching and assessment turns,
+provider-backed lesson planning, and live search execution remain under
+development.
 
 Verification includes host DOM tests with fake network responses, a same-origin
 browser smoke test with mocked responses, native HTTP client loopback test suites,

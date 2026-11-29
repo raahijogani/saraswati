@@ -24,6 +24,7 @@ from saraswati_api.auth.schemas import AuthBootstrapRequest, AuthPrincipalRespon
 from saraswati_api.auth.security import generate_session_token, hash_password, session_token_digest
 from saraswati_api.auth.service import AuthService, AuthServiceError
 from saraswati_api.graph_cursors import encode_graph_cursor
+from saraswati_api.main import create_app
 from saraswati_api.planning_job_contract import (
     ERROR_PLANNING_JOB_CANCELLED,
     PlanningJobCancellationError,
@@ -44,6 +45,11 @@ from saraswati_api.planning_job_contract import (
     start_planning_job,
     transition_to_stage,
 )
+from saraswati_api.planning_job_runner import (
+    LocalDeterministicPlanningExecutor,
+    PlanningExecutionPaused,
+    PlanningRequest,
+)
 from saraswati_api.planning_job_routes import (
     create_planning_job_router,
     decode_event_cursor,
@@ -62,7 +68,16 @@ from saraswati_db.auth_models import (
 )
 from saraswati_db.auth_rate_models import AuthRateLimitBucket
 from saraswati_db.auth_repository import AuthRepository
-from saraswati_db.models import AgentJob, Base, PlanningJobState as DBPlanningJobState, User
+from saraswati_db.models import (
+    AgentJob,
+    Base,
+    Concept,
+    ConceptEdge,
+    LessonPlan,
+    LessonPlanMembership,
+    PlanningJobState as DBPlanningJobState,
+    User,
+)
 from saraswati_db.planning_job_state_repository import (
     PlanningJobStateConflictError,
     PlanningJobStateNotFoundError,
@@ -82,6 +97,10 @@ TABLES = [
     AuthRateLimitBucket.__table__,
     AgentJob.__table__,
     DBPlanningJobState.__table__,
+    Concept.__table__,
+    ConceptEdge.__table__,
+    LessonPlan.__table__,
+    LessonPlanMembership.__table__,
 ]
 
 
@@ -106,6 +125,16 @@ def store():
     try:
         with engine.begin() as connection:
             connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+            connection.execute(
+                text(
+                    f"""
+                    CREATE TYPE "{schema}"."edge_type" AS ENUM (
+                        'prerequisite_of', 'implies', 'derived_from',
+                        'generalizes', 'analogous_to', 'applied_in'
+                    )
+                    """
+                )
+            )
         scoped = engine.execution_options(schema_translate_map={None: schema})
         Base.metadata.create_all(scoped, tables=TABLES)
         factory = create_auth_session_factory(scoped)
@@ -1480,3 +1509,156 @@ def test_openapi_route_contract(store: sessionmaker[Session]) -> None:
                 if err_code in responses:
                     schema_ref = responses[err_code]["content"]["application/json"]["schema"]["$ref"]
                     assert schema_ref == "#/components/schemas/PlanningJobErrorResponse"
+
+
+def _make_local_execution_client(
+    store: sessionmaker[Session],
+    executor: Any,
+) -> TestClient:
+    app = create_app(
+        auth_session_factory=store,
+        auth_settings=AuthSettings(),
+        enable_local_planning_executor=True,
+        local_planning_executor=executor,
+    )
+    return TestClient(app, client=("127.0.0.1", 50000))
+
+
+def test_local_executor_completes_persisted_owner_scoped_plan(
+    store: sessionmaker[Session],
+    seed_data: SeedData,
+) -> None:
+    with _make_local_execution_client(
+        store, LocalDeterministicPlanningExecutor()
+    ) as client:
+        created = post_job(
+            client,
+            seed_data.user1.token,
+            topic="Vector spaces",
+            target_concept_title="Vector spaces",
+        )
+        assert created.status_code == 201
+        job_id = created.json()["job_id"]
+
+        completed = client.get(
+            f"/api/v1/planning-jobs/{job_id}",
+            headers=auth_header(seed_data.user1.token),
+        )
+        assert_safe(completed, 200)
+        job = completed.json()
+        assert job["status"] == "completed"
+        assert job["target_concept_id"]
+        metadata = job["planning_metadata"]
+        assert set(metadata) == {
+            "execution_mode",
+            "instructional_content_generated",
+            "iterations",
+            "lesson_plan_id",
+        }
+        assert metadata["execution_mode"] == "local_deterministic"
+        assert metadata["instructional_content_generated"] is False
+        assert metadata["iterations"] == 1
+
+        plan_id = metadata["lesson_plan_id"]
+        subgraph_path = f"/api/v1/lesson-plans/{plan_id}/subgraph"
+        owned_plan = client.get(
+            subgraph_path,
+            headers=auth_header(seed_data.user1.token),
+        )
+        assert owned_plan.status_code == 200
+        graph = owned_plan.json()
+        assert graph["plan"]["target_concept_id"] == job["target_concept_id"]
+        assert len(graph["nodes"]) == 2
+        assert len(graph["edges"]) == 1
+        assert graph["edges"][0]["edge_type"] == "prerequisite_of"
+        assert {node["title"] for node in graph["nodes"]} == {
+            "Prior knowledge check",
+            "Vector spaces",
+        }
+        with store() as session:
+            plan = session.get(LessonPlan, UUID(plan_id))
+            assert plan is not None
+            assert "not AI-generated" in plan.description
+
+        foreign_job = client.get(
+            f"/api/v1/planning-jobs/{job_id}",
+            headers=auth_header(seed_data.user2.token),
+        )
+        assert_safe(foreign_job, 404, "Planning job not found")
+        foreign_plan = client.get(
+            subgraph_path,
+            headers=auth_header(seed_data.user2.token),
+        )
+        assert foreign_plan.status_code == 404
+        assert foreign_plan.json() == {"detail": "Lesson plan not found"}
+
+        with store() as session:
+            agent_job = session.get(AgentJob, UUID(job_id))
+            assert agent_job is not None
+            assert agent_job.result_metadata is None
+
+
+def test_local_executor_is_disabled_by_default_and_job_remains_queued(
+    store: sessionmaker[Session],
+    seed_data: SeedData,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("SARASWATI_ENABLE_LOCAL_PLANNING_EXECUTOR", raising=False)
+    app = create_app(auth_session_factory=store, auth_settings=AuthSettings())
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        created = post_job(client, seed_data.user1.token, topic="No local execution")
+        assert created.status_code == 201
+        job_id = created.json()["job_id"]
+        read = client.get(
+            f"/api/v1/planning-jobs/{job_id}",
+            headers=auth_header(seed_data.user1.token),
+        )
+        assert_safe(read, 200)
+        assert read.json()["status"] == "queued"
+        assert read.json()["planning_metadata"] is None
+
+        with store() as session:
+            assert session.scalars(select(Concept.id)).all() == []
+            assert session.scalars(select(LessonPlan.id)).all() == []
+
+
+class FailingLocalExecutor:
+    def step(self, request: PlanningRequest, iteration: int) -> None:
+        raise RuntimeError(CANARY)
+
+
+class PausingLocalExecutor:
+    def step(self, request: PlanningRequest, iteration: int) -> None:
+        raise PlanningExecutionPaused(CANARY)
+
+
+@pytest.mark.parametrize(
+    ("executor", "expected_status"),
+    [(FailingLocalExecutor(), "failed"), (PausingLocalExecutor(), "paused")],
+)
+def test_local_execution_failure_and_pause_do_not_persist_exception_text_or_graph(
+    store: sessionmaker[Session],
+    seed_data: SeedData,
+    executor: Any,
+    expected_status: str,
+) -> None:
+    with _make_local_execution_client(store, executor) as client:
+        created = post_job(client, seed_data.user1.token, topic="Safe failure handling")
+        assert created.status_code == 201
+        job_id = created.json()["job_id"]
+
+        result = client.get(
+            f"/api/v1/planning-jobs/{job_id}",
+            headers=auth_header(seed_data.user1.token),
+        )
+        assert_safe(result, 200)
+        assert result.json()["status"] == expected_status
+        assert CANARY not in result.text
+        assert result.json()["planning_metadata"] is None
+
+        with store() as session:
+            assert session.scalars(select(Concept.id)).all() == []
+            assert session.scalars(select(LessonPlan.id)).all() == []
+            agent_job = session.get(AgentJob, UUID(job_id))
+            assert agent_job is not None
+            assert agent_job.result_metadata is None

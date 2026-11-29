@@ -192,4 +192,7 @@ make help
   npm run api:check --prefix frontend
   ```
 
-*Note:* Learning workflows remain under development and are not implemented.
+*Note:* An opt-in local deterministic planning executor now supports a bounded
+request-to-plan smoke path (`SARASWATI_ENABLE_LOCAL_PLANNING_EXECUTOR=1`). It is
+not source-grounded AI generation; provider-backed planning, teaching,
+assessment, and live search remain under development.

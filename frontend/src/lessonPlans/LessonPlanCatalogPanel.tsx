@@ -2,10 +2,14 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { LessonPlanApi, LessonPlanPage } from '../api/lessonPlans';
 import type { PlanningJobApi, PlanningJobStatus } from '../api/planningJobs';
+import { pollPlanningJobStatus } from '../api/planningJobPolling';
+import type { PlanningJobStatusReader } from '../api/planningJobPolling';
 
 export interface LessonPlanCatalogPanelProps {
   readonly api: Pick<LessonPlanApi, 'listLessonPlans'> | null;
-  readonly planningApi: Pick<PlanningJobApi, 'createPlanningJob'> | null;
+  readonly planningApi:
+    | (Pick<PlanningJobApi, 'createPlanningJob'> & PlanningJobStatusReader)
+    | null;
   readonly selectedPlanId: string | null;
   readonly onSelectPlan: (planId: string) => void;
 }
@@ -16,9 +20,9 @@ type LessonPlanPageState =
   | { readonly status: 'ready'; readonly page: LessonPlanPage };
 
 type PlanningJobState =
-  | { readonly status: 'pending' }
+  | { readonly status: 'pending'; readonly phase: 'submitting' | 'polling' }
   | { readonly status: 'success'; readonly jobStatus: PlanningJobStatus }
-  | { readonly status: 'error' };
+  | { readonly status: 'error'; readonly phase: 'submission' | 'polling' };
 
 const STATE_LOADING: LessonPlanPageState = Object.freeze({ status: 'loading' });
 const STATE_UNAVAILABLE: LessonPlanPageState = Object.freeze({ status: 'unavailable' });
@@ -176,27 +180,51 @@ export function LessonPlanCatalogPanel({
     const controller = new AbortController();
     const requestGeneration = Symbol();
     activeCreationRef.current = { scope: apiScope, generation: requestGeneration, controller };
-    setPlanningJobSnapshot({ scope: apiScope, state: { status: 'pending' } });
+    setPlanningJobSnapshot({
+      scope: apiScope,
+      state: { status: 'pending', phase: 'submitting' },
+    });
 
     const isCurrentRequest = () =>
       activeCreationRef.current?.generation === requestGeneration &&
       apiScopeRef.current === apiScope;
+    let phase: 'submission' | 'polling' = 'submission';
 
     void Promise.resolve()
       .then(() => planningApi.createPlanningJob({ topic: normalizedTopic }, controller.signal))
-      .then((result) => {
+      .then(async (result) => {
+        let jobStatus = result.status;
+        if (
+          result.job_id !== undefined &&
+          result.status !== 'paused' &&
+          result.status !== 'completed' &&
+          result.status !== 'failed' &&
+          result.status !== 'cancelled'
+        ) {
+          phase = 'polling';
+          if (isCurrentRequest()) {
+            setPlanningJobSnapshot({
+              scope: apiScope,
+              state: { status: 'pending', phase: 'polling' },
+            });
+          }
+          jobStatus = await pollPlanningJobStatus(planningApi, result.job_id, {
+            signal: controller.signal,
+            initialStatus: result.status,
+          });
+        }
         if (isCurrentRequest()) {
           activeCreationRef.current = null;
           setPlanningJobSnapshot({
             scope: apiScope,
-            state: { status: 'success', jobStatus: result.status },
+            state: { status: 'success', jobStatus },
           });
         }
       })
       .catch(() => {
         if (isCurrentRequest() && !controller.signal.aborted) {
           activeCreationRef.current = null;
-          setPlanningJobSnapshot({ scope: apiScope, state: { status: 'error' } });
+          setPlanningJobSnapshot({ scope: apiScope, state: { status: 'error', phase } });
         }
       });
   };
@@ -204,11 +232,15 @@ export function LessonPlanCatalogPanel({
   const planningStatusMessage = planningApi === null
     ? 'Lesson planning unavailable.'
     : planningJobState?.status === 'pending'
-      ? 'Submitting planning job…'
+      ? planningJobState.phase === 'submitting'
+        ? 'Submitting planning job…'
+        : 'Checking planning job status…'
       : planningJobState?.status === 'success'
         ? `Planning job status: ${planningJobState.jobStatus}.`
         : planningJobState?.status === 'error'
-          ? 'Could not start lesson planning. Try again.'
+          ? planningJobState.phase === 'submission'
+            ? 'Could not start lesson planning. Try again.'
+            : 'Could not check lesson planning status. Try again.'
           : '';
   const submitDisabled = planningApi === null || planningJobState?.status === 'pending';
 

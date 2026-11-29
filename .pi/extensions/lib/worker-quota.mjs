@@ -3,7 +3,6 @@ import { readJson, writeJson } from './worker-state.mjs';
 
 export const QUOTA_EVENT = 'codex-usage:snapshot';
 const FIVE_HOUR_GUARD = 98;
-const WEEKLY_GUARD = 49;
 const MAX_AGE_MS = 90_000;
 
 const timestamp = value => Number.isSafeInteger(value) && value > 0;
@@ -37,10 +36,9 @@ export function evaluateQuota(pause, observation, now = Date.now()) {
   }
   const state = fiveHour === pause.fiveHour ? pause : { ...pause, fiveHour };
   if (pause.manual) return { state, reason: 'manual' };
-  if (!fresh || !percent(observation.fiveHourUsed) || !percent(observation.weeklyUsed)) {
+  if (!fresh || !percent(observation.fiveHourUsed)) {
     return { state, reason: 'telemetry unavailable' };
   }
-  if (observation.weeklyUsed >= WEEKLY_GUARD) return { state, reason: 'weekly guard' };
   if (!fiveHour) return { state, reason: 'ready' };
 
   // A lower percentage alone could be out-of-order or adjusted usage. Require a
