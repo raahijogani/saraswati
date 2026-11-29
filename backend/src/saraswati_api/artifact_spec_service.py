@@ -476,6 +476,7 @@ class ProviderArtifactSpecService:
                 "nodes": [item["id"] for item in nodes],
                 "edges": [(item["from"], item["to"]) for item in edges],
                 "directed": True,
+                "labels": {item["id"]: item["label"] for item in nodes},
             },
             resource_limits=ManimResourceLimits(
                 duration_seconds=5,

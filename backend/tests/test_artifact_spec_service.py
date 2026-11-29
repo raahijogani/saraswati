@@ -190,6 +190,7 @@ def diagram_spec():
 
 
 def test_renderer_unavailable_and_timeout_keep_only_validated_declarative_result():
+    renderer = FakeRenderer("timeout")
     unavailable = asyncio.run(
         ProviderArtifactSpecService(FakeClient(diagram_spec())).generate(
             context(), render_animation=True
@@ -197,7 +198,7 @@ def test_renderer_unavailable_and_timeout_keep_only_validated_declarative_result
     )
     timed_out = asyncio.run(
         ProviderArtifactSpecService(
-            FakeClient(diagram_spec()), renderer=FakeRenderer("timeout")
+            FakeClient(diagram_spec()), renderer=renderer
         ).generate(context(), render_animation=True)
     )
     assert unavailable.spec is not None
@@ -206,6 +207,11 @@ def test_renderer_unavailable_and_timeout_keep_only_validated_declarative_result
     assert timed_out.render_status == "timed_out"
     assert timed_out.render_outcome is not None
     assert timed_out.render_outcome.status is ManimRenderStatus.TIMED_OUT
+    assert renderer.request is not None
+    assert renderer.request.scene_parameters["labels"] == {
+        "source": "Input",
+        "result": "Output",
+    }
 
 
 def test_renderer_cancellation_is_sanitized_and_does_not_return_artifact():

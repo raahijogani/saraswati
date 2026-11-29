@@ -81,6 +81,7 @@ cp .env.example .env
 | `SARASWATI_ENABLE_AI_PLANNING_EXECUTOR` | `0` | Set to `1` to enable provider-backed planning. Requires the `SARASWATI_AI_*` settings below and uses sanitized, bounded JSON validation. |
 | `SARASWATI_ENABLE_AI_TEACHING_EXECUTOR` | `0` | Set to `1` to enable grounded teaching/assessment sessions. Requires AI planning plus approved owner-scoped document evidence; pauses when evidence is unavailable. |
 | `SARASWATI_ENABLE_AI_ARTIFACT_EXECUTOR` | `0` | Set to `1` to enable validated declarative plot/diagram artifacts from grounded teaching turns. Requires AI teaching; Manim animation remains unavailable unless a bounded renderer is configured. |
+| `SARASWATI_MANIM_EXECUTABLE` | unset | Optional executable path/name for bounded graph animation rendering. Used only when AI artifact generation is enabled; the API image does not install Manim, so configure an executable available inside that container. |
 | `SARASWATI_AI_BASE_URL` | unset | OpenAI-compatible provider base URL, such as a private local ninfer endpoint; never expose credentials in the repository. |
 | `SARASWATI_AI_MODEL` | unset | Provider model identifier. |
 | `SARASWATI_AI_API_KEY` | unset | Optional provider credential; pass through deployment secrets only. |

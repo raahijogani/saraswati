@@ -30,6 +30,7 @@ from saraswati_api.lesson_plan_routes import create_lesson_plan_read_router
 from saraswati_api.lesson_plan_subgraph_routes import (
     create_lesson_plan_subgraph_router,
 )
+from saraswati_api.manim_renderer import ManimRenderer
 from saraswati_api.planning_job_routes import create_planning_job_router
 from saraswati_api.planning_job_runner import (
     LocalDeterministicPlanningExecutor,
@@ -173,7 +174,16 @@ def create_app(
         if artifact_client is None:
             owned_artifact_client = ChatCompletionClient(load_chat_config_from_env())
             artifact_client = owned_artifact_client
-        configured_artifact_service = ProviderArtifactSpecService(artifact_client)
+        manim_executable = os.getenv("SARASWATI_MANIM_EXECUTABLE")
+        renderer = (
+            ManimRenderer(manim_executable)
+            if manim_executable is not None and manim_executable.strip()
+            else None
+        )
+        configured_artifact_service = ProviderArtifactSpecService(
+            artifact_client,
+            renderer=renderer,
+        )
 
     if allowed_origins is None:
         origins = parse_allowed_origins(os.getenv("SARASWATI_ALLOWED_ORIGINS"))
